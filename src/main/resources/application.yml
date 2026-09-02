@@ -2,7 +2,7 @@ spring:
     application:
         name: jas-back
     datasource:
-        url: jdbc:mariadb://222.234.132.247:3306/jdg
+        url: jdbc:mariadb://localhost:3306/jas_db
         username: root
         password: 1234
         driver-class-name: org.mariadb.jdbc.Driver
@@ -16,14 +16,13 @@ spring:
         database-platform: org.hibernate.dialect.MariaDBDialect
 
 server:
-    port: 8081
+    port: 8072
     servlet:
         context-path: /api
 
 mybatis:
     config-location: classpath:mybatis-config.xml
     mapper-locations: classpath:mapper/*.xml
-
 
 logging:
     level:

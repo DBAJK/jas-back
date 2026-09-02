@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="jas.jasback.domain.conn.dao.ConnDao">
+<mapper namespace="jas.jasback.domain.menu.dao.MenuDao">
 
-    <select id="selectDbDetail">
+    <select id="getMenuList">
         SELECT
             *
         FROM
-            TB_ACCESS
-        WHERE
-            ACCS_NM = #{db}
+            T_MENU
     </select>
+
 </mapper>

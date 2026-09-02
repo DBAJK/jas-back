@@ -21,10 +21,11 @@ public class Config implements WebMvcConfigurer {
                 .allowCredentials(true);
     }
 
+    @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new LoginCheckInterceptor())
                 .addPathPatterns("/**")
-                .excludePathPatterns("/login");
+                .excludePathPatterns("/api/user/login", "/user/login");
     }
 
     @Autowired
