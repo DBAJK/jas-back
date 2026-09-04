@@ -24,6 +24,10 @@ mybatis:
     config-location: classpath:mybatis-config.xml
     mapper-locations: classpath:mapper/*.xml
 
+jwt:
+    secret: a8F3kL9mQ2xR7vN5pT1zW6cY4uI0oP3s
+    expiration_time: 1800000
+
 logging:
     level:
         org.mybatis: DEBUG
