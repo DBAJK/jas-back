@@ -1,15 +1,12 @@
 package jas.jasback.domain.user.service;
 
 import jas.jasback.com.BaseMap;
-import jas.jasback.com.security.jwt.JwtProvider;
+import jas.jasback.com.security.jwt.JwtUtil;
 import jas.jasback.domain.menu.service.MenuService;
 import jas.jasback.domain.user.dao.UserDao;
-import static jas.jasback.com.utilMap.*;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-
-import java.util.List;
 
 
 @Service
@@ -17,7 +14,7 @@ import java.util.List;
 public class UserService {
     private final UserDao userDao;
     private final MenuService menuService;
-    private final JwtProvider jwtProvider;
+    private final JwtUtil jwtProvider;
 
     public BaseMap userLogin(BaseMap body) {
         BaseMap res = new BaseMap();

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import java.util.Date;
 
 @Component
-public class JwtProvider {
+public class JwtUtil {
     @Value("${jwt.secret}") String key;
     @Value("${jwt.expiration_time}") long expTime;
 

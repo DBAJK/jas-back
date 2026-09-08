@@ -2,10 +2,12 @@ package jas.jasback.config;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
+import jas.jasback.com.security.jwt.JwtUtil;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 public class LoginCheckInterceptor implements HandlerInterceptor {
+    private final JwtUtil jwtUtil;
+
     @Override
     public boolean preHandle(HttpServletRequest request,
                              HttpServletResponse response,
@@ -15,13 +17,16 @@ public class LoginCheckInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        HttpSession session = request.getSession(false);
+        String token = request.getHeader("Authorization");
 
-        if (session == null || session.getAttribute("loginUser") == null) {
+        try {
+            String userId = jwtUtil.validateAndGetUserId(token);
+            request.setAttribute("loginUserId", userId);
+            return true;
+        } catch (Exception e) {
+            // 서명 위조 / 만료 등 → 차단
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-
             return false;
         }
-        return true;
     }
 }
