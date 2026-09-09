@@ -7,7 +7,7 @@
             *
         FROM
             T_SAMPLE_BOARD
-        ORDER BY MENU_ID;
+        ORDER BY ID;
     </select>
 
 </mapper>

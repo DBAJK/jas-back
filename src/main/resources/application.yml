@@ -26,7 +26,8 @@ mybatis:
 
 jwt:
     secret: a8F3kL9mQ2xR7vN5pT1zW6cY4uI0oP3s
-    expiration_time: 1800000
+    expiration_time: 180000000
+#    expiration_time: 1800000
 
 logging:
     level:
