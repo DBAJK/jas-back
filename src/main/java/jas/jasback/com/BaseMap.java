@@ -1,23 +1,11 @@
 package jas.jasback.com;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
 import org.springframework.jdbc.support.JdbcUtils;
 
 import java.util.HashMap;
 import java.util.Map;
 
 public class BaseMap extends HashMap<String, Object>{
-    public BaseMap() {
-        super();
-    }
-
-    @JsonCreator
-    public BaseMap(Map<String, Object> map) {
-        super();
-        if (map != null) {
-            this.putAll(map);
-        }
-    }
 
     public BaseMap set(String key, Object value) {
         super.put(key, value);

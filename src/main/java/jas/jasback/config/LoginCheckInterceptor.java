@@ -3,12 +3,8 @@ package jas.jasback.config;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jas.jasback.com.security.jwt.JwtUtil;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-@Component
-@RequiredArgsConstructor
 public class LoginCheckInterceptor implements HandlerInterceptor {
     private final JwtUtil jwtUtil;
 
@@ -21,20 +17,14 @@ public class LoginCheckInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        String bearerToken = request.getHeader("Authorization");
+        String token = request.getHeader("Authorization");
 
-        if (bearerToken == null || !bearerToken.startsWith("Bearer ")) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            return false;
-        }
-
-        String token = bearerToken.substring(7);
-
-        if (jwtUtil.validateToken(token)) {
-            String userId = jwtUtil.getUserIdFromToken(token);
-            request.setAttribute("userId", userId);
+        try {
+            String userId = jwtUtil.validateAndGetUserId(token);
+            request.setAttribute("loginUserId", userId);
             return true;
-        } else {
+        } catch (Exception e) {
+            // 서명 위조 / 만료 등 → 차단
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return false;
         }

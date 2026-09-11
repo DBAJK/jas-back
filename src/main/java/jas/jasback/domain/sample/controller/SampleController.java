@@ -1,12 +1,12 @@
 package jas.jasback.domain.sample.controller;
 
 import jas.jasback.com.BaseMap;
-import jas.jasback.com.annotation.QueryParam;
 import jas.jasback.domain.sample.service.SampleService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
@@ -15,8 +15,8 @@ public class SampleController {
     private final SampleService sampleService;
 
     @GetMapping()
-    public List<BaseMap> getSampleBoardList(@QueryParam BaseMap body) {
-        List<BaseMap> result = sampleService.getSampleBoardList(body);
+    public BaseMap getSampleBoardList() {
+        BaseMap result = new BaseMap();
         return result;
     }
 }
