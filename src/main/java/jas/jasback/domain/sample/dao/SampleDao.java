@@ -3,8 +3,10 @@ package jas.jasback.domain.sample.dao;
 import jas.jasback.com.BaseMap;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.List;
+
 @Mapper
 public interface SampleDao {
-    BaseMap getSampleBoardList(BaseMap body);
+    List<BaseMap> getSampleBoardList(BaseMap body);
 
 }
