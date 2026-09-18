@@ -2,10 +2,10 @@ spring:
     application:
         name: jas-back
     datasource:
-        url: jdbc:mariadb://localhost:3306/jas_db
-        username: root
-        password: 1234
-        driver-class-name: org.mariadb.jdbc.Driver
+        url: jdbc:postgresql://hq.nitl.co.kr:25432/postgres
+        username: jasuser
+        password: workstudy
+        driver-class-name: org.postgresql.Driver
     jpa:
         hibernate:
             ddl-auto: update
