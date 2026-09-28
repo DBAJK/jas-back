@@ -2,10 +2,10 @@ spring:
     application:
         name: jas-back
     datasource:
-        url: jdbc:postgresql://hq.nitl.co.kr:25432/postgres
+        url: jdbc:log4jdbc:postgresql://hq.nitl.co.kr:25432/postgres
         username: jasuser
         password: workstudy
-        driver-class-name: org.postgresql.Driver
+        driver-class-name: net.sf.log4jdbc.sql.jdbcapi.DriverSpy
     jpa:
         hibernate:
             ddl-auto: update
@@ -13,7 +13,10 @@ spring:
         properties:
             hibernate:
                 format_sql: true
-        database-platform: org.hibernate.dialect.MariaDBDialect
+                jdbc:
+                    lob:
+                        non_contextual_creation: true
+            database-platform: org.hibernate.dialect.PostgreSQLDialect
 
 server:
     port: 8072
@@ -31,10 +34,8 @@ jwt:
 
 logging:
     level:
-        org.mybatis: DEBUG
-        org.apache.ibatis: DEBUG
-        jdbc.sqlonly: off
         jdbc.sqltiming: info
+        jdbc.sqlonly: off
         jdbc.resultsettable: info
         jdbc.audit: off
         jdbc.resultset: off
