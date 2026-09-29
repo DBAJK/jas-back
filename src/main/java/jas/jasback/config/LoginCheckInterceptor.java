@@ -32,7 +32,7 @@ public class LoginCheckInterceptor implements HandlerInterceptor {
 
         if (jwtUtil.validateToken(token)) {
             String userId = jwtUtil.getUserIdFromToken(token);
-            request.setAttribute("userId", userId);
+            request.setAttribute("loginUserId", userId);
             return true;
         } else {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
