@@ -40,6 +40,7 @@
           , DATE
           , VIEWS
           , CONTENT
+          , DEL_YN
         ) VALUES (
            NEXTVAL('SEQ_SAMPLE_BOARD')
          , #{car}
@@ -48,6 +49,7 @@
          , #{date}::DATE
          , #{views}::INTEGER
          , #{content}
+         , 'N'
         )
     </insert>
 
