@@ -9,4 +9,11 @@ import java.util.List;
 public interface SampleDao {
     List<BaseMap> getSampleBoardList(BaseMap body);
 
+    BaseMap getSampleBoardDetail(BaseMap body);
+
+    int updateSampleBoard(BaseMap body);
+
+    int insertSampleBoard(BaseMap body);
+
+    int deleteSampleBoard(BaseMap body);
 }

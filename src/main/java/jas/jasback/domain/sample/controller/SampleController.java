@@ -19,4 +19,28 @@ public class SampleController {
         List<BaseMap> result = sampleService.getSampleBoardList(body);
         return result;
     }
+
+    @GetMapping("/detail")
+    public BaseMap getSampleBoardDetail(@QueryParam BaseMap body) {
+        BaseMap result = sampleService.getSampleBoardDetail(body);
+        return result;
+    }
+
+    @PutMapping()
+    public BaseMap updateSampleBoard(@RequestBody BaseMap body) {
+        BaseMap result = sampleService.updateSampleBoard(body);
+        return result;
+    }
+
+    @PostMapping()
+    public BaseMap insertSampleBoard(@RequestBody BaseMap body) {
+        BaseMap result = sampleService.insertSampleBoard(body);
+        return result;
+    }
+
+    @DeleteMapping()
+    public BaseMap deleteSampleBoard(@RequestBody BaseMap body) {
+        BaseMap result = sampleService.deleteSampleBoard(body);
+        return result;
+    }
 }

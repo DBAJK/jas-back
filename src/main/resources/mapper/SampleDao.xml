@@ -3,11 +3,80 @@
 <mapper namespace="jas.jasback.domain.sample.dao.SampleDao">
 
     <select id="getSampleBoardList">
+        /* getSampleBoardList */
         SELECT
             *
         FROM
             T_SAMPLE_BOARD
+        WHERE
+            DEL_YN = 'N'
         ORDER BY ID;
     </select>
+
+    <select id="getSampleBoardDetail">
+        /* getSampleBoardDetail */
+        SELECT
+            ID
+            , CAR
+            , TITLE
+            , AUTHOR
+            , DATE
+            , VIEWS
+            , CONTENT
+        FROM
+            T_SAMPLE_BOARD
+        WHERE
+            DEL_YN = 'N'
+            AND ID = #{id}::INTEGER
+    </select>
+
+    <insert id="insertSampleBoard">
+        /* insertSampleBoard */
+        INSERT INTO T_SAMPLE_BOARD (
+            ID
+          , CAR
+          , TITLE
+          , AUTHOR
+          , DATE
+          , VIEWS
+          , CONTENT
+          , DEL_YN
+        ) VALUES (
+           NEXTVAL('SEQ_SAMPLE_BOARD')
+         , #{car}
+         , #{title}
+         , #{author}
+         , #{date}::DATE
+         , #{views}::INTEGER
+         , #{content}
+         , 'N'
+        )
+    </insert>
+
+    <update id="updateSampleBoard">
+        /* updateSampleBoard */
+        UPDATE
+            T_SAMPLE_BOARD
+        SET
+            CAR = #{car}
+            , TITLE = #{title}
+            , AUTHOR = #{author}
+            , DATE = #{date}::DATE
+            , VIEWS = #{views}
+            , CONTENT = #{content}
+        WHERE
+            ID = #{id}::INTEGER
+    </update>
+
+    <update id="deleteSampleBoard">
+        /* deleteSampleBoard */
+        UPDATE
+            T_SAMPLE_BOARD
+        SET
+            DEL_YN = 'Y'
+        WHERE
+            ID = #{id}::INTEGER
+    </update>
+
 
 </mapper>
