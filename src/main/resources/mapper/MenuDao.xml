@@ -2,83 +2,60 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="jas.jasback.domain.menu.dao.MenuDao">
 
-    <!-- 루트 메뉴는 UPPER_MENU_ID 가 NULL. 형제 비교는 IS NOT DISTINCT FROM 으로 NULL 까지 같은 그룹으로 본다 -->
+    <!--
+        메뉴는 2depth 까지 : MENU_LVL 1(UPPER_MENU_ID NULL) → MENU_LVL 2(UPPER_MENU_ID = 1depth 메뉴 ID)
+        MENU_ORD 는 같은 상위 메뉴 안에서의 순서. 형제 비교는 IS NOT DISTINCT FROM 으로 NULL(1depth) 까지 같은 그룹으로 본다
+        트리 순서 조회는 V_MENU_TREE (sql/menu_lvl_ddl.sql)
+    -->
 
-    <!-- 메뉴 트리 (MENU_ID, 깊이, 트리 정렬 경로). menuFilter 로 노드 조건 추가 -->
-    <sql id="menuTree">
-        WITH RECURSIVE MENU_TREE AS (
-            SELECT
-                M.MENU_ID
-                , 1 AS LVL
-                , ARRAY[M.MENU_ORD, M.MENU_ID::INTEGER] AS SORT_PATH
-            FROM
-                T_MENU M
-            WHERE
-                M.UPPER_MENU_ID IS NULL
-                ${menuFilter}
-            UNION ALL
-            SELECT
-                M.MENU_ID
-                , P.LVL + 1
-                , P.SORT_PATH || ARRAY[M.MENU_ORD, M.MENU_ID::INTEGER]
-            FROM
-                T_MENU M
-                JOIN MENU_TREE P ON M.UPPER_MENU_ID = P.MENU_ID
-            WHERE
-                P.LVL &lt; 10
-                ${menuFilter}
-        )
+    <sql id="treeOrder">
+        ORDER BY ROOT_ORD, ROOT_ID::INTEGER, MENU_LVL, MENU_ORD, MENU_ID::INTEGER
     </sql>
 
     <select id="getMenuList">
-        /* getMenuList : 로그인 사용자 메뉴 (사용 메뉴만, 미사용 메뉴의 하위도 제외) */
-        <include refid="menuTree">
-            <property name="menuFilter" value="AND M.USE_YN = 'Y'"/>
-        </include>
+        /* getMenuList : 로그인 사용자 메뉴 (사용 메뉴만, 미사용 1depth 의 하위도 제외) */
         SELECT
-            M.MENU_ID
-            , M.UPPER_MENU_ID
-            , M.MENU_NM
-            , M.MENU_URL
-            , M.MENU_ORD
-            , M.ICON
-            , M.LEFT_MENU_YN
+            MENU_ID
+            , UPPER_MENU_ID
+            , MENU_NM
+            , MENU_URL
+            , MENU_ORD
+            , ICON
+            , LEFT_MENU_YN
         FROM
-            MENU_TREE T
-            JOIN T_MENU M ON M.MENU_ID = T.MENU_ID
-        ORDER BY T.SORT_PATH
+            V_MENU_TREE
+        WHERE
+            USE_YN = 'Y'
+            AND UPPER_USE_YN = 'Y'
+        <include refid="treeOrder"/>
     </select>
 
     <select id="getMenuManageList">
         /* getMenuManageList : 메뉴관리 그리드 (전체 메뉴, 트리 순서) */
-        <include refid="menuTree">
-            <property name="menuFilter" value=""/>
-        </include>
         SELECT
-            M.MENU_ID
-            , M.UPPER_MENU_ID
-            , U.MENU_NM AS UPPER_MENU_NM
-            , M.MENU_NM
-            , M.MENU_URL
-            , M.MENU_ORD
-            , M.ICON
-            , M.LEFT_MENU_YN
-            , M.USE_YN
-            , T.LVL
+            MENU_ID
+            , MENU_LVL
+            , UPPER_MENU_ID
+            , UPPER_MENU_NM
+            , MENU_NM
+            , MENU_URL
+            , MENU_ORD
+            , ICON
+            , LEFT_MENU_YN
+            , USE_YN
             , CASE WHEN ROW_NUMBER() OVER W = 1 THEN 'Y' ELSE 'N' END AS FIRST_YN
-            , CASE WHEN ROW_NUMBER() OVER W = COUNT(*) OVER (PARTITION BY M.UPPER_MENU_ID) THEN 'Y' ELSE 'N' END AS LAST_YN
+            , CASE WHEN ROW_NUMBER() OVER W = COUNT(*) OVER (PARTITION BY UPPER_MENU_ID) THEN 'Y' ELSE 'N' END AS LAST_YN
         FROM
-            MENU_TREE T
-            JOIN T_MENU M ON M.MENU_ID = T.MENU_ID
-            LEFT JOIN T_MENU U ON U.MENU_ID = M.UPPER_MENU_ID
-        WINDOW W AS (PARTITION BY M.UPPER_MENU_ID ORDER BY M.MENU_ORD, M.MENU_ID::INTEGER)
-        ORDER BY T.SORT_PATH
+            V_MENU_TREE
+        WINDOW W AS (PARTITION BY UPPER_MENU_ID ORDER BY MENU_ORD, MENU_ID::INTEGER)
+        <include refid="treeOrder"/>
     </select>
 
     <select id="getMenu">
         /* getMenu */
         SELECT
             MENU_ID
+            , MENU_LVL
             , UPPER_MENU_ID
             , MENU_ORD
         FROM
@@ -119,7 +96,7 @@
     </select>
 
     <select id="countMenuUrl" resultType="int">
-        /* countMenuUrl : 다른 메뉴가 같은 화면을 쓰는지 */
+        /* countMenuUrl : 다른 메뉴가 같은 경로를 쓰는지 */
         SELECT
             COUNT(*)
         FROM
@@ -131,27 +108,11 @@
             </if>
     </select>
 
-    <select id="countSelfOrDescendantMenu" resultType="int">
-        /* countSelfOrDescendantMenu : targetMenuId 가 menuId 자신이거나 하위 메뉴인지 */
-        WITH RECURSIVE DESCENDANT AS (
-            SELECT MENU_ID, 0 AS LVL FROM T_MENU WHERE MENU_ID = #{menuId}
-            UNION ALL
-            SELECT C.MENU_ID, D.LVL + 1
-            FROM T_MENU C JOIN DESCENDANT D ON C.UPPER_MENU_ID = D.MENU_ID
-            WHERE D.LVL &lt; 10
-        )
-        SELECT
-            COUNT(*)
-        FROM
-            DESCENDANT
-        WHERE
-            MENU_ID = #{targetMenuId}
-    </select>
-
     <insert id="insertMenu">
         /* insertMenu */
         INSERT INTO T_MENU (
             MENU_ID
+            , MENU_LVL
             , UPPER_MENU_ID
             , MENU_NM
             , MENU_URL
@@ -165,6 +126,7 @@
             , MDFR_ID
         ) VALUES (
             NEXTVAL('SEQ_MENU')::VARCHAR
+            , #{menuLvl}::INTEGER
             , #{upperMenuId}
             , #{menuNm}
             , #{menuUrl}
@@ -184,7 +146,8 @@
         UPDATE
             T_MENU
         SET
-            UPPER_MENU_ID = #{upperMenuId}
+            MENU_LVL = #{menuLvl}::INTEGER
+            , UPPER_MENU_ID = #{upperMenuId}
             , MENU_NM = #{menuNm}
             , MENU_URL = #{menuUrl}
             , MENU_ORD = #{menuOrd}::INTEGER

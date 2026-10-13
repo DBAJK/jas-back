@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import static jas.jasback.com.utilQuery.updateQuery;
 
@@ -18,6 +19,9 @@ import static jas.jasback.com.utilQuery.updateQuery;
 @Service
 @RequiredArgsConstructor
 public class MenuService {
+    // 메뉴 경로 = 라우트 경로 = 프론트 src/views 아래 화면 파일 경로 (ex: /system/MenuManage)
+    private static final Pattern MENU_URL_PATTERN = Pattern.compile("^(/[A-Za-z0-9_-]+)+$");
+
     private final MenuDao menuDao;
 
     // 로그인 사용자 메뉴 (사용 메뉴만, 트리 순서) : 라우트용 평탄 목록 + 사이드바용 트리
@@ -146,16 +150,26 @@ public class MenuService {
             if (parent == null || parent.isEmpty()) {
                 throw new IllegalArgumentException("상위 메뉴가 존재하지 않습니다.");
             }
-            // 수정 시 순환 방지
-            if (menu.get("menuId") != null && menuDao.countSelfOrDescendantMenu(new BaseMap()
-                    .set("menuId", menu.get("menuId"))
-                    .set("targetMenuId", upperMenuId)) > 0) {
-                throw new IllegalArgumentException("자기 자신이나 하위 메뉴를 상위 메뉴로 지정할 수 없습니다.");
+            // 메뉴는 2depth 까지 : 상위는 1depth 만, 하위 메뉴를 가진 메뉴는 다른 메뉴 아래로 갈 수 없다
+            if (upperMenuId.equals(menu.get("menuId"))) {
+                throw new IllegalArgumentException("자기 자신을 상위 메뉴로 지정할 수 없습니다.");
+            }
+            if (((Number) parent.get("menuLvl")).intValue() != 1) {
+                throw new IllegalArgumentException("상위 메뉴는 1depth 메뉴만 선택할 수 있습니다.");
+            }
+            if (menu.get("menuId") != null && menuDao.countChildMenu(menu) > 0) {
+                throw new IllegalArgumentException("하위 메뉴가 있는 메뉴는 다른 메뉴 아래로 옮길 수 없습니다.");
             }
         }
 
-        if (menu.get("menuUrl") != null && menuDao.countMenuUrl(menu) > 0) {
-            throw new IllegalArgumentException("이미 다른 메뉴에서 사용 중인 화면입니다.");
+        Object menuUrl = menu.get("menuUrl");
+        if (menuUrl != null) {
+            if (!MENU_URL_PATTERN.matcher(menuUrl.toString()).matches()) {
+                throw new IllegalArgumentException("메뉴 경로는 /폴더/화면명 형식(영문, 숫자, _, -)으로 입력해 주세요.");
+            }
+            if (menuDao.countMenuUrl(menu) > 0) {
+                throw new IllegalArgumentException("이미 다른 메뉴에서 사용 중인 경로입니다.");
+            }
         }
     }
 
@@ -167,7 +181,7 @@ public class MenuService {
         return before;
     }
 
-    // 화면에서 넘어온 값 정리 : 빈 문자열은 NULL(상위 메뉴 NULL = 루트), 여부값 기본 'Y'
+    // 화면에서 넘어온 값 정리 : 빈 문자열은 NULL(상위 메뉴 NULL = 1depth), 깊이는 상위 메뉴 유무로 결정, 여부값 기본 'Y'
     private BaseMap normalize(BaseMap body) {
         String upperMenuId = text(body, "upperMenuId");
         String menuOrd = text(body, "menuOrd");
@@ -175,6 +189,7 @@ public class MenuService {
         return new BaseMap()
                 .set("menuId", text(body, "menuId"))
                 .set("upperMenuId", upperMenuId)
+                .set("menuLvl", upperMenuId == null ? 1 : 2)
                 .set("menuNm", text(body, "menuNm"))
                 .set("menuUrl", text(body, "menuUrl"))
                 .set("menuOrd", menuOrd == null ? null : Integer.valueOf(menuOrd))

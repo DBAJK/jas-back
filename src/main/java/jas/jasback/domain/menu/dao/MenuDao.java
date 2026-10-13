@@ -21,8 +21,6 @@ public interface MenuDao {
 
     int countMenuUrl(BaseMap body);
 
-    int countSelfOrDescendantMenu(BaseMap body);
-
     int insertMenu(BaseMap body);
 
     int updateMenu(BaseMap body);
