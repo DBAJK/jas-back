@@ -2,12 +2,239 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="jas.jasback.domain.menu.dao.MenuDao">
 
+    <!-- 루트 메뉴는 UPPER_MENU_ID 가 NULL. 형제 비교는 IS NOT DISTINCT FROM 으로 NULL 까지 같은 그룹으로 본다 -->
+
+    <!-- 메뉴 트리 (MENU_ID, 깊이, 트리 정렬 경로). menuFilter 로 노드 조건 추가 -->
+    <sql id="menuTree">
+        WITH RECURSIVE MENU_TREE AS (
+            SELECT
+                M.MENU_ID
+                , 1 AS LVL
+                , ARRAY[M.MENU_ORD, M.MENU_ID::INTEGER] AS SORT_PATH
+            FROM
+                T_MENU M
+            WHERE
+                M.UPPER_MENU_ID IS NULL
+                ${menuFilter}
+            UNION ALL
+            SELECT
+                M.MENU_ID
+                , P.LVL + 1
+                , P.SORT_PATH || ARRAY[M.MENU_ORD, M.MENU_ID::INTEGER]
+            FROM
+                T_MENU M
+                JOIN MENU_TREE P ON M.UPPER_MENU_ID = P.MENU_ID
+            WHERE
+                P.LVL &lt; 10
+                ${menuFilter}
+        )
+    </sql>
+
     <select id="getMenuList">
+        /* getMenuList : 로그인 사용자 메뉴 (사용 메뉴만, 미사용 메뉴의 하위도 제외) */
+        <include refid="menuTree">
+            <property name="menuFilter" value="AND M.USE_YN = 'Y'"/>
+        </include>
         SELECT
-            *
+            M.MENU_ID
+            , M.UPPER_MENU_ID
+            , M.MENU_NM
+            , M.MENU_URL
+            , M.MENU_ORD
+            , M.ICON
+            , M.LEFT_MENU_YN
+        FROM
+            MENU_TREE T
+            JOIN T_MENU M ON M.MENU_ID = T.MENU_ID
+        ORDER BY T.SORT_PATH
+    </select>
+
+    <select id="getMenuManageList">
+        /* getMenuManageList : 메뉴관리 그리드 (전체 메뉴, 트리 순서) */
+        <include refid="menuTree">
+            <property name="menuFilter" value=""/>
+        </include>
+        SELECT
+            M.MENU_ID
+            , M.UPPER_MENU_ID
+            , U.MENU_NM AS UPPER_MENU_NM
+            , M.MENU_NM
+            , M.MENU_URL
+            , M.MENU_ORD
+            , M.ICON
+            , M.LEFT_MENU_YN
+            , M.USE_YN
+            , T.LVL
+            , CASE WHEN ROW_NUMBER() OVER W = 1 THEN 'Y' ELSE 'N' END AS FIRST_YN
+            , CASE WHEN ROW_NUMBER() OVER W = COUNT(*) OVER (PARTITION BY M.UPPER_MENU_ID) THEN 'Y' ELSE 'N' END AS LAST_YN
+        FROM
+            MENU_TREE T
+            JOIN T_MENU M ON M.MENU_ID = T.MENU_ID
+            LEFT JOIN T_MENU U ON U.MENU_ID = M.UPPER_MENU_ID
+        WINDOW W AS (PARTITION BY M.UPPER_MENU_ID ORDER BY M.MENU_ORD, M.MENU_ID::INTEGER)
+        ORDER BY T.SORT_PATH
+    </select>
+
+    <select id="getMenu">
+        /* getMenu */
+        SELECT
+            MENU_ID
+            , UPPER_MENU_ID
+            , MENU_ORD
         FROM
             T_MENU
-        ORDER BY MENU_ORD
+        WHERE
+            MENU_ID = #{menuId}
     </select>
+
+    <select id="getSiblingMenuByOrd">
+        /* getSiblingMenuByOrd */
+        SELECT
+            MENU_ID
+        FROM
+            T_MENU
+        WHERE
+            UPPER_MENU_ID IS NOT DISTINCT FROM #{upperMenuId}::VARCHAR
+            AND MENU_ORD = #{menuOrd}::INTEGER
+    </select>
+
+    <select id="getNextMenuOrd" resultType="int">
+        /* getNextMenuOrd */
+        SELECT
+            COALESCE(MAX(MENU_ORD), 0) + 1
+        FROM
+            T_MENU
+        WHERE
+            UPPER_MENU_ID IS NOT DISTINCT FROM #{upperMenuId}::VARCHAR
+    </select>
+
+    <select id="countChildMenu" resultType="int">
+        /* countChildMenu */
+        SELECT
+            COUNT(*)
+        FROM
+            T_MENU
+        WHERE
+            UPPER_MENU_ID = #{menuId}
+    </select>
+
+    <select id="countMenuUrl" resultType="int">
+        /* countMenuUrl : 다른 메뉴가 같은 화면을 쓰는지 */
+        SELECT
+            COUNT(*)
+        FROM
+            T_MENU
+        WHERE
+            MENU_URL = #{menuUrl}
+            <if test="menuId != null">
+            AND MENU_ID != #{menuId}
+            </if>
+    </select>
+
+    <select id="countSelfOrDescendantMenu" resultType="int">
+        /* countSelfOrDescendantMenu : targetMenuId 가 menuId 자신이거나 하위 메뉴인지 */
+        WITH RECURSIVE DESCENDANT AS (
+            SELECT MENU_ID, 0 AS LVL FROM T_MENU WHERE MENU_ID = #{menuId}
+            UNION ALL
+            SELECT C.MENU_ID, D.LVL + 1
+            FROM T_MENU C JOIN DESCENDANT D ON C.UPPER_MENU_ID = D.MENU_ID
+            WHERE D.LVL &lt; 10
+        )
+        SELECT
+            COUNT(*)
+        FROM
+            DESCENDANT
+        WHERE
+            MENU_ID = #{targetMenuId}
+    </select>
+
+    <insert id="insertMenu">
+        /* insertMenu */
+        INSERT INTO T_MENU (
+            MENU_ID
+            , UPPER_MENU_ID
+            , MENU_NM
+            , MENU_URL
+            , MENU_ORD
+            , ICON
+            , LEFT_MENU_YN
+            , USE_YN
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES (
+            NEXTVAL('SEQ_MENU')::VARCHAR
+            , #{upperMenuId}
+            , #{menuNm}
+            , #{menuUrl}
+            , #{menuOrd}::INTEGER
+            , #{icon}
+            , #{leftMenuYn}
+            , #{useYn}
+            , CURRENT_TIMESTAMP
+            , #{loginUserId}
+            , CURRENT_TIMESTAMP
+            , #{loginUserId}
+        )
+    </insert>
+
+    <update id="updateMenu">
+        /* updateMenu */
+        UPDATE
+            T_MENU
+        SET
+            UPPER_MENU_ID = #{upperMenuId}
+            , MENU_NM = #{menuNm}
+            , MENU_URL = #{menuUrl}
+            , MENU_ORD = #{menuOrd}::INTEGER
+            , ICON = #{icon}
+            , LEFT_MENU_YN = #{leftMenuYn}
+            , USE_YN = #{useYn}
+            , MDFCN_DT = CURRENT_TIMESTAMP
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            MENU_ID = #{menuId}
+    </update>
+
+    <update id="swapMenuOrd">
+        /* swapMenuOrd : 두 형제 메뉴의 정렬순서 맞바꿈 */
+        UPDATE
+            T_MENU
+        SET
+            MENU_ORD = CASE MENU_ID WHEN #{menuId} THEN #{siblingMenuOrd}::INTEGER ELSE #{menuOrd}::INTEGER END
+            , MDFCN_DT = CURRENT_TIMESTAMP
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            MENU_ID IN (#{menuId}, #{siblingMenuId})
+    </update>
+
+    <update id="resequenceMenuOrd">
+        /* resequenceMenuOrd : 형제 메뉴 정렬순서를 1..n 으로 재부여 */
+        UPDATE
+            T_MENU T
+        SET
+            MENU_ORD = S.RN
+        FROM (
+            SELECT
+                MENU_ID
+                , ROW_NUMBER() OVER (ORDER BY MENU_ORD, MENU_ID::INTEGER) AS RN
+            FROM
+                T_MENU
+            WHERE
+                UPPER_MENU_ID IS NOT DISTINCT FROM #{upperMenuId}::VARCHAR
+        ) S
+        WHERE
+            T.MENU_ID = S.MENU_ID
+            AND T.MENU_ORD != S.RN
+    </update>
+
+    <delete id="deleteMenu">
+        /* deleteMenu */
+        DELETE FROM
+            T_MENU
+        WHERE
+            MENU_ID = #{menuId}
+    </delete>
 
 </mapper>

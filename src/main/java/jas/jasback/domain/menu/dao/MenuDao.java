@@ -8,4 +8,28 @@ import java.util.List;
 @Mapper
 public interface MenuDao {
     List<BaseMap> getMenuList(BaseMap body);
+
+    List<BaseMap> getMenuManageList(BaseMap body);
+
+    BaseMap getMenu(BaseMap body);
+
+    BaseMap getSiblingMenuByOrd(BaseMap body);
+
+    int getNextMenuOrd(BaseMap body);
+
+    int countChildMenu(BaseMap body);
+
+    int countMenuUrl(BaseMap body);
+
+    int countSelfOrDescendantMenu(BaseMap body);
+
+    int insertMenu(BaseMap body);
+
+    int updateMenu(BaseMap body);
+
+    int swapMenuOrd(BaseMap body);
+
+    int resequenceMenuOrd(BaseMap body);
+
+    int deleteMenu(BaseMap body);
 }
