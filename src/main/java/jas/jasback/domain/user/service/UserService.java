@@ -28,10 +28,8 @@ public class UserService {
         BaseMap userInfo = userDao.userLogin(body);
         if (!userInfo.isEmpty()) {
             String token = jwtProvider.createToken(userInfo.getString("userId"));
-            List<BaseMap> menuList = menuService.getMenuList(body);
             res.set("token", token);
-            res.set("menuList", menuList);
-            res.set("menuTreeList", toTree(menuList));
+            res.putAll(menuService.getSessionMenu(body));
         }
         res.set("flag", !userInfo.isEmpty());
         res.set("userInfo", userInfo);
