@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import static jas.jasback.com.utilQuery.updateQuery;
+
 
 @Service
 @RequiredArgsConstructor
@@ -64,5 +66,19 @@ public class UserService {
         }
 
         return treeList;
+    }
+
+    public BaseMap insertUser(BaseMap body) {
+        BaseMap result = new BaseMap();
+
+        int checkIdYn = userDao.getUserCheckIdYn(body);
+        result.set("checkIdYn", checkIdYn);
+
+        if(checkIdYn == 0) {
+            int joinYn = userDao.insertUser(body);
+            result.set("joinYn", joinYn);
+        }
+
+        return result;
     }
 }

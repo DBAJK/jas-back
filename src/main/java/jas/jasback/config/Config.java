@@ -30,7 +30,9 @@ public class Config implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(loginCheckInterceptor)
                 .addPathPatterns("/**")
-                .excludePathPatterns("/api/user/login", "/user/login");
+                .excludePathPatterns("/api/user/login", "/user/login",
+                    "/user/join"
+                );
     }
 
     @Override

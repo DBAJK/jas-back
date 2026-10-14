@@ -3,13 +3,46 @@
 <mapper namespace="jas.jasback.domain.user.dao.UserDao">
 
     <select id="userLogin">
+        /* userLogin */
         SELECT
             *
         FROM
             T_USER
         WHERE
-            USER_ID = #{email}
+            USER_ID = #{id}
             AND USER_PWD = #{password}
+    </select>
+
+    <insert id="insertUser">
+        /* insertUser */
+        INSERT INTO
+        T_USER (
+            USER_ID
+            , USER_NM
+            , USER_PWD
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES (
+            #{id}
+            , #{userNm}
+            , #{password}
+            , CURRENT_DATE
+            , #{id}
+            , CURRENT_DATE
+            , #{id}
+        )
+    </insert>
+
+    <select id="getUserCheckIdYn">
+        /* getUserCheckIdYn */
+        SELECT
+            COUNT(*)
+        FROM
+            T_USER
+        WHERE
+            USER_ID = #{id}
     </select>
 
 </mapper>
