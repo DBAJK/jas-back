@@ -16,4 +16,10 @@ public class UserController {
         BaseMap result = userService.userLogin(body);
         return result;
     }
+
+    @PostMapping("/join")
+    public BaseMap insertUser(@RequestBody BaseMap body) {
+        BaseMap result = userService.insertUser(body);
+        return result;
+    }
 }

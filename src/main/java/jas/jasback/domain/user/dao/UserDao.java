@@ -8,4 +8,8 @@ import java.util.List;
 @Mapper
 public interface UserDao {
     BaseMap userLogin(BaseMap body);
+
+    int getUserCheckIdYn(BaseMap body);
+
+    int insertUser(BaseMap body);
 }
