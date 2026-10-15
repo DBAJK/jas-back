@@ -2,14 +2,12 @@ package jas.jasback.domain.code.service;
 
 import jas.jasback.com.BaseMap;
 import jas.jasback.domain.code.dao.CodeDao;
-import jas.jasback.domain.menu.dao.MenuDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
+
+import static jas.jasback.com.utilQuery.updateQuery;
 
 
 @Service
@@ -17,8 +15,23 @@ import java.util.stream.Collectors;
 public class CodeService {
     private final CodeDao codeDao;
 
-    public List<BaseMap> getCodeList(BaseMap body) {
-        List<BaseMap> res = codeDao.getCodeList(body);
+    public List<BaseMap> selectCodeList(BaseMap body) {
+        System.out.println(body);
+        List<BaseMap> res = codeDao.selectCodeList(body);
         return res;
+    }
+
+    public BaseMap saveCode(BaseMap body) {
+        BaseMap result = new BaseMap();
+        System.out.println(body);
+
+        int insertResult = codeDao.insertCode(updateQuery(body));
+        int deleteResult = codeDao.deleteResult(updateQuery(body));
+        int updateResult = codeDao.updateResult(updateQuery(body));
+
+        return result
+            .set("insertResult", insertResult)
+            .set("deleteResult", deleteResult)
+            .set("updateResult", updateResult);
     }
 }

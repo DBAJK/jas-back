@@ -16,7 +16,13 @@ public class CodeController {
 
     @GetMapping()
     public List<BaseMap> getCodeList(@QueryParam BaseMap body) {
-        List<BaseMap> result = codeService.getCodeList(body);
+        List<BaseMap> result = codeService.selectCodeList(body);
+        return result;
+    }
+
+    @PostMapping()
+    public BaseMap saveCode(@RequestBody BaseMap body) {
+        BaseMap result = codeService.saveCode(body);
         return result;
     }
 }

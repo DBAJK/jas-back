@@ -37,8 +37,14 @@ public class BaseMap extends HashMap<String, Object>{
 
     @Override
     public Object put(String key, Object value) {
-        String camelKey = JdbcUtils.convertUnderscoreNameToPropertyName(key);
-        return super.put(camelKey, value);
+        return super.put(toCamelKey(key), value);
+    }
+
+    private static String toCamelKey(String key) {
+        if (key == null || key.contains("_") || key.equals(key.toUpperCase())) {
+            return JdbcUtils.convertUnderscoreNameToPropertyName(key);
+        }
+        return key;
     }
 
 

@@ -7,5 +7,11 @@ import java.util.List;
 
 @Mapper
 public interface CodeDao {
-    List<BaseMap> getCodeList(BaseMap body);
+    List<BaseMap> selectCodeList(BaseMap body);
+
+    int insertCode(BaseMap body);
+
+    int deleteResult(BaseMap body);
+
+    int updateResult(BaseMap body);
 }

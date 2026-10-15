@@ -2,16 +2,70 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="jas.jasback.domain.code.dao.CodeDao">
 
-    <select id="getCodeList">
+    <select id="selectCodeList">
+        /* selectCodeList */
         SELECT
             CODE_ID
             , CODE_NM
-            , CODE_VAL
-            , CRT_DT
+            , CODE_DC
+            , TO_CHAR(CRT_DT, 'YYYY-MM-DD') AS CRT_DT
         FROM
             T_CODE
+        WHERE
+            1=1
+            <if test="codeNm != null and codeNm != ''">
+                AND CODE_NM LIKE '%' || #{codeNm} || '%'
+            </if>
+            <if test="codeId != null and codeId != ''">
+                AND CODE_ID LIKE '%' || #{codeId} || '%'
+            </if>
         ORDER BY
-            CRT_DT, CODE_ID
+            CODE_ID, CRT_DT
     </select>
 
+    <insert id="insertCode">
+        /* insertCode */
+        INSERT INTO
+        T_CODE (
+            CODE_ID
+            , CODE_NM
+            , CODE_DC
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES
+        <foreach collection="addRows" item="data" separator=",">
+            (
+                #{data.codeId}
+                , #{data.codeNm}
+                , #{data.codeDc}
+                , CURRENT_DATE
+                , #{loginUserId}
+                , CURRENT_DATE
+                , #{loginUserId}
+            )
+        </foreach>
+    </insert>
+
+    <delete id="deleteResult">
+        /* deleteResult */
+        DELETE
+        FROM
+            T_CODE
+        WHERE
+            CODE_ID IN (
+                <foreach collection="deleteRows" item="data" separator=",">
+                    #{data.codeId}
+                </foreach>
+            )
+    </delete>
+
+    <update id="updateResult">
+        /* updateResult */
+        UPDATE
+            T_CODE
+        SET
+            CODE_ID = #{codeId}
+    </update>
 </mapper>
