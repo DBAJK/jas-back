@@ -2,6 +2,7 @@ package jas.jasback.domain.user.service;
 
 import jas.jasback.com.BaseMap;
 import jas.jasback.com.security.jwt.JwtUtil;
+import jas.jasback.domain.code.service.CodeService;
 import jas.jasback.domain.menu.service.MenuService;
 import jas.jasback.domain.user.dao.UserDao;
 
@@ -21,6 +22,7 @@ import static jas.jasback.com.utilQuery.updateQuery;
 public class UserService {
     private final UserDao userDao;
     private final MenuService menuService;
+    private final CodeService codeService;
     private final JwtUtil jwtProvider;
 
     public BaseMap userLogin(BaseMap body) {
@@ -30,6 +32,7 @@ public class UserService {
             String token = jwtProvider.createToken(userInfo.getString("userId"));
             res.set("token", token);
             res.putAll(menuService.getSessionMenu(body));
+            res.putAll(codeService.getSessionCode());
         }
         res.set("flag", !userInfo.isEmpty());
         res.set("userInfo", userInfo);

@@ -19,6 +19,8 @@ public interface CodeDao {
 
     List<BaseMap> selectCodeDtlList(BaseMap body);
 
+    List<BaseMap> selectSessionCodeList();
+
     int insertCodeDtl(BaseMap body);
 
     int deleteCodeDtl(BaseMap body);

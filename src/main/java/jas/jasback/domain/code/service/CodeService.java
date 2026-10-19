@@ -48,6 +48,11 @@ public class CodeService {
         return codeDao.selectCodeDtlList(body);
     }
 
+    // 로그인 응답 / 세션 갱신용 : { codeList : [{ codeId, dtlCodeId, dtlCodeNm, dtlCodeDc, sortOrd }] }
+    public BaseMap getSessionCode() {
+        return new BaseMap().set("codeList", codeDao.selectSessionCodeList());
+    }
+
     // 삭제 → 수정 → 등록 순서 (삭제 후 같은 하위코드ID 를 다시 등록해도 PK 충돌이 나지 않도록)
     @Transactional
     public BaseMap saveCodeDtl(BaseMap body) {

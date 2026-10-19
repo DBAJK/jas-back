@@ -31,6 +31,11 @@ public class CodeController {
         return codeService.selectCode(body);
     }
 
+    @GetMapping("/session")
+    public BaseMap getSessionCode() {
+        return codeService.getSessionCode();
+    }
+
     @GetMapping("/dtl")
     public List<BaseMap> getCodeDtlList(@QueryParam BaseMap body) {
         return codeService.selectCodeDtlList(body);

@@ -115,6 +115,23 @@
             SORT_ORD, DTL_CODE_ID
     </select>
 
+    <!-- 로그인 시 내려주는 전체 코드 (사용 중인 하위코드만, Select 옵션용) -->
+    <select id="selectSessionCodeList">
+        /* selectSessionCodeList */
+        SELECT
+            CODE_ID
+            , DTL_CODE_ID
+            , DTL_CODE_NM
+            , DTL_CODE_DC
+            , SORT_ORD
+        FROM
+            T_CODE_DTL
+        WHERE
+            USE_YN = 'Y'
+        ORDER BY
+            CODE_ID, SORT_ORD, DTL_CODE_ID
+    </select>
+
     <insert id="insertCodeDtl">
         /* insertCodeDtl */
         INSERT INTO
