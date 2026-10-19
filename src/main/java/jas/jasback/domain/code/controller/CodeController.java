@@ -25,4 +25,19 @@ public class CodeController {
         BaseMap result = codeService.saveCode(body);
         return result;
     }
+
+    @GetMapping("/detail")
+    public BaseMap getCode(@QueryParam BaseMap body) {
+        return codeService.selectCode(body);
+    }
+
+    @GetMapping("/dtl")
+    public List<BaseMap> getCodeDtlList(@QueryParam BaseMap body) {
+        return codeService.selectCodeDtlList(body);
+    }
+
+    @PostMapping("/dtl")
+    public BaseMap saveCodeDtl(@RequestBody BaseMap body) {
+        return codeService.saveCodeDtl(body);
+    }
 }

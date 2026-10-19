@@ -81,4 +81,109 @@
         ) AS v(codeId, codeNm, codeDc)
         WHERE c.CODE_ID = v.codeId
     </update>
+
+    <!-- ───────── 메인코드 단건 (상세 화면 상단) ───────── -->
+    <select id="selectCode">
+        /* selectCode */
+        SELECT
+            CODE_ID
+            , CODE_NM
+            , CODE_DC
+            , TO_CHAR(CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_CODE
+        WHERE
+            CODE_ID = #{codeId}
+    </select>
+
+    <!-- ───────── 하위코드 ───────── -->
+    <select id="selectCodeDtlList">
+        /* selectCodeDtlList */
+        SELECT
+            CODE_ID
+            , DTL_CODE_ID
+            , DTL_CODE_NM
+            , DTL_CODE_DC
+            , SORT_ORD
+            , USE_YN
+            , TO_CHAR(CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_CODE_DTL
+        WHERE
+            CODE_ID = #{codeId}
+        ORDER BY
+            SORT_ORD, DTL_CODE_ID
+    </select>
+
+    <insert id="insertCodeDtl">
+        /* insertCodeDtl */
+        INSERT INTO
+        T_CODE_DTL (
+            CODE_ID
+            , DTL_CODE_ID
+            , DTL_CODE_NM
+            , DTL_CODE_DC
+            , SORT_ORD
+            , USE_YN
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES
+        <foreach collection="addRows" item="data" separator=",">
+            (
+                #{codeId}
+                , #{data.dtlCodeId}
+                , #{data.dtlCodeNm}
+                , #{data.dtlCodeDc}
+                , COALESCE(NULLIF(#{data.sortOrd}::TEXT, '')::INTEGER, 1)
+                , COALESCE(NULLIF(#{data.useYn}::TEXT, ''), 'Y')
+                , CURRENT_DATE
+                , #{loginUserId}
+                , CURRENT_DATE
+                , #{loginUserId}
+            )
+        </foreach>
+    </insert>
+
+    <delete id="deleteCodeDtl">
+        /* deleteCodeDtl */
+        DELETE
+        FROM
+            T_CODE_DTL
+        WHERE
+            CODE_ID = #{codeId}
+            AND DTL_CODE_ID IN (
+                <foreach collection="delRows" item="data" separator=",">
+                    #{data.dtlCodeId}
+                </foreach>
+            )
+    </delete>
+
+    <update id="updateCodeDtl">
+        /* updateCodeDtl */
+        UPDATE
+            T_CODE_DTL AS c
+        SET
+            DTL_CODE_NM = v.dtlCodeNm
+            , DTL_CODE_DC = v.dtlCodeDc
+            , SORT_ORD = COALESCE(NULLIF(v.sortOrd, '')::INTEGER, 1)
+            , USE_YN = COALESCE(NULLIF(v.useYn, ''), 'Y')
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        FROM (
+            VALUES
+            <foreach collection="updRows" item="data" separator=",">
+                (
+                    #{data.dtlCodeId}
+                    , #{data.dtlCodeNm}
+                    , #{data.dtlCodeDc}
+                    , #{data.sortOrd}::TEXT
+                    , #{data.useYn}::TEXT
+                )
+            </foreach>
+        ) AS v(dtlCodeId, dtlCodeNm, dtlCodeDc, sortOrd, useYn)
+        WHERE c.CODE_ID = #{codeId}
+          AND c.DTL_CODE_ID = v.dtlCodeId
+    </update>
 </mapper>

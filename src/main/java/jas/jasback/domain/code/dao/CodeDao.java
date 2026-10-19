@@ -14,4 +14,14 @@ public interface CodeDao {
     int deleteResult(BaseMap body);
 
     int updateResult(BaseMap body);
+
+    BaseMap selectCode(BaseMap body);
+
+    List<BaseMap> selectCodeDtlList(BaseMap body);
+
+    int insertCodeDtl(BaseMap body);
+
+    int deleteCodeDtl(BaseMap body);
+
+    int updateCodeDtl(BaseMap body);
 }
