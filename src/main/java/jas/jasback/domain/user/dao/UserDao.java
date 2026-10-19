@@ -13,6 +13,12 @@ public interface UserDao {
 
     int insertUser(BaseMap body);
 
+    BaseMap selectMyInfo(BaseMap body);
+
+    int updateMyInfo(BaseMap body);
+
+    int updateMyPassword(BaseMap body);
+
     List<BaseMap> selectUserList(BaseMap body);
 
     int updateUserAuth(BaseMap body);

@@ -32,7 +32,8 @@ public class UserService {
         if (!userInfo.isEmpty()) {
             String token = jwtProvider.createToken(userInfo.getString("userId"));
             res.set("token", token);
-            res.putAll(menuService.getSessionMenu(body));
+            // 사용자의 권한이 조회 가능한 메뉴만 내려준다
+            res.putAll(menuService.getSessionMenu(new BaseMap().set("userId", userInfo.getString("userId"))));
             res.putAll(codeService.getSessionCode());
         }
         res.set("flag", !userInfo.isEmpty());
@@ -67,6 +68,52 @@ public class UserService {
         }
 
         return treeList;
+    }
+
+    public BaseMap getMyInfo(BaseMap body) {
+        BaseMap res = userDao.selectMyInfo(updateQuery(body));
+        return res == null ? new BaseMap() : res;
+    }
+
+    @Transactional
+    public BaseMap updateMyInfo(BaseMap body) {
+        Object userNm = body.get("userNm");
+        if (userNm == null || userNm.toString().isBlank()) {
+            throw new IllegalArgumentException("이름을 입력해 주세요.");
+        }
+        if (userNm.toString().trim().length() > 50) {
+            throw new IllegalArgumentException("이름은 50자 이내로 입력해 주세요.");
+        }
+
+        BaseMap query = updateQuery(new BaseMap().set("userNm", userNm.toString().trim()));
+        return new BaseMap().set("res", userDao.updateMyInfo(query));
+    }
+
+    // 로그인 쿼리와 같은 방식(값 그대로 비교/저장)으로 처리한다
+    @Transactional
+    public BaseMap updateMyPassword(BaseMap body) {
+        Object currentPassword = body.get("currentPassword");
+        Object newPassword = body.get("newPassword");
+        if (currentPassword == null || currentPassword.toString().isEmpty()) {
+            throw new IllegalArgumentException("현재 비밀번호를 입력해 주세요.");
+        }
+        if (newPassword == null || newPassword.toString().isBlank()) {
+            throw new IllegalArgumentException("새 비밀번호를 입력해 주세요.");
+        }
+        if (newPassword.toString().length() > 200) {
+            throw new IllegalArgumentException("비밀번호가 너무 깁니다.");
+        }
+        if (currentPassword.equals(newPassword)) {
+            throw new IllegalArgumentException("현재 비밀번호와 다른 비밀번호를 입력해 주세요.");
+        }
+
+        int res = userDao.updateMyPassword(updateQuery(new BaseMap()
+                .set("currentPassword", currentPassword)
+                .set("newPassword", newPassword)));
+        if (res == 0) {
+            throw new IllegalArgumentException("현재 비밀번호가 올바르지 않습니다.");
+        }
+        return new BaseMap().set("res", res);
     }
 
     public List<BaseMap> selectUserList(BaseMap body) {

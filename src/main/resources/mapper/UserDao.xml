@@ -45,6 +45,49 @@
             USER_ID = #{id}
     </select>
 
+    <!-- ───────── 마이페이지 (로그인한 본인) ───────── -->
+    <select id="selectMyInfo">
+        /* selectMyInfo : 비밀번호는 조회하지 않는다 */
+        SELECT
+            U.USER_ID
+            , U.USER_NM
+            , U.AUTH_ID
+            , A.AUTH_NM
+            , TO_CHAR(U.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_USER U
+            LEFT JOIN T_AUTH A
+                ON A.AUTH_ID = U.AUTH_ID
+        WHERE
+            U.USER_ID = #{loginUserId}
+    </select>
+
+    <update id="updateMyInfo">
+        /* updateMyInfo */
+        UPDATE
+            T_USER
+        SET
+            USER_NM = #{userNm}
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            USER_ID = #{loginUserId}
+    </update>
+
+    <!-- 현재 비밀번호가 맞을 때만 변경된다 (0건이면 현재 비밀번호 불일치) -->
+    <update id="updateMyPassword">
+        /* updateMyPassword */
+        UPDATE
+            T_USER
+        SET
+            USER_PWD = #{newPassword}
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            USER_ID = #{loginUserId}
+            AND USER_PWD = #{currentPassword}
+    </update>
+
     <!-- ───────── 사용자 관리 (권한 부여) ───────── -->
     <select id="selectUserList">
         /* selectUserList : 비밀번호는 조회하지 않는다 */

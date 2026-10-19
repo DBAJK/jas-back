@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+import static jas.jasback.com.utilQuery.updateQuery;
+
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/system/menu")
@@ -22,7 +24,8 @@ public class MenuController {
 
     @GetMapping("/session")
     public BaseMap getSessionMenu(@QueryParam BaseMap body) {
-        BaseMap result = menuService.getSessionMenu(body);
+        // 로그인한 사용자(JWT) 기준의 조회 가능 메뉴
+        BaseMap result = menuService.getSessionMenu(new BaseMap().set("userId", updateQuery(body).get("loginUserId")));
         return result;
     }
 

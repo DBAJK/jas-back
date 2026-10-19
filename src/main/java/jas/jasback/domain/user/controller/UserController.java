@@ -1,6 +1,7 @@
 package jas.jasback.domain.user.controller;
 
 import jas.jasback.com.BaseMap;
+import jas.jasback.com.annotation.QueryParam;
 import jas.jasback.domain.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +16,21 @@ public class UserController {
     public BaseMap login(@RequestBody BaseMap body) {
         BaseMap result = userService.userLogin(body);
         return result;
+    }
+
+    @GetMapping("/me")
+    public BaseMap getMyInfo(@QueryParam BaseMap body) {
+        return userService.getMyInfo(body);
+    }
+
+    @PutMapping("/me")
+    public BaseMap updateMyInfo(@RequestBody BaseMap body) {
+        return userService.updateMyInfo(body);
+    }
+
+    @PutMapping("/password")
+    public BaseMap updateMyPassword(@RequestBody BaseMap body) {
+        return userService.updateMyPassword(body);
     }
 
     @PostMapping("/join")
