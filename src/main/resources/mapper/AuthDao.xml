@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.auth.dao.AuthDao">
+
+    <select id="selectAuthList">
+        /* selectAuthList */
+        SELECT
+            AUTH_ID
+            , AUTH_NM
+            , AUTH_DC
+            , USE_YN
+            , TO_CHAR(CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_AUTH
+        WHERE
+            1=1
+            <if test="authId != null and authId != ''">
+                AND AUTH_ID LIKE '%' || #{authId} || '%'
+            </if>
+            <if test="authNm != null and authNm != ''">
+                AND AUTH_NM LIKE '%' || #{authNm} || '%'
+            </if>
+        ORDER BY
+            AUTH_ID
+    </select>
+
+    <insert id="insertAuth">
+        /* insertAuth */
+        INSERT INTO
+        T_AUTH (
+            AUTH_ID
+            , AUTH_NM
+            , AUTH_DC
+            , USE_YN
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES
+        <foreach collection="addRows" item="data" separator=",">
+            (
+                #{data.authId}
+                , #{data.authNm}
+                , #{data.authDc}
+                , COALESCE(NULLIF(#{data.useYn}::TEXT, ''), 'Y')
+                , CURRENT_DATE
+                , #{loginUserId}
+                , CURRENT_DATE
+                , #{loginUserId}
+            )
+        </foreach>
+    </insert>
+
+    <delete id="deleteAuth">
+        /* deleteAuth */
+        DELETE
+        FROM
+            T_AUTH
+        WHERE
+            AUTH_ID IN (
+                <foreach collection="delRows" item="data" separator=",">
+                    #{data.authId}
+                </foreach>
+            )
+    </delete>
+
+    <update id="updateAuth">
+        /* updateAuth */
+        UPDATE
+            T_AUTH AS a
+        SET
+            AUTH_NM = v.authNm
+            , AUTH_DC = v.authDc
+            , USE_YN = COALESCE(NULLIF(v.useYn, ''), 'Y')
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        FROM (
+            VALUES
+            <foreach collection="updRows" item="data" separator=",">
+                (
+                    #{data.authId}
+                    , #{data.authNm}
+                    , #{data.authDc}
+                    , #{data.useYn}::TEXT
+                )
+            </foreach>
+        ) AS v(authId, authNm, authDc, useYn)
+        WHERE a.AUTH_ID = v.authId
+    </update>
+
+    <!-- ───────── 메뉴별 권한 ───────── -->
+    <select id="selectMenuAuthList">
+        /* selectMenuAuthList : 사용 중인 전체 메뉴(트리 순서) + 선택한 권한의 CRUD (없으면 N) */
+        SELECT
+            M.MENU_ID
+            , M.MENU_LVL
+            , M.MENU_NM
+            , M.MENU_URL
+            , COALESCE(A.C_YN, 'N') AS C_YN
+            , COALESCE(A.R_YN, 'N') AS R_YN
+            , COALESCE(A.U_YN, 'N') AS U_YN
+            , COALESCE(A.D_YN, 'N') AS D_YN
+        FROM
+            V_MENU_TREE M
+            LEFT JOIN T_MENU_AUTH A
+                ON A.MENU_ID = M.MENU_ID
+                AND A.AUTH_ID = #{authId}
+        WHERE
+            M.USE_YN = 'Y'
+            AND M.UPPER_USE_YN = 'Y'
+        ORDER BY
+            M.ROOT_ORD, M.ROOT_ID::INTEGER, M.MENU_LVL, M.MENU_ORD, M.MENU_ID::INTEGER
+    </select>
+
+    <!-- 변경된 메뉴만 저장 (있으면 수정, 없으면 등록) -->
+    <insert id="upsertMenuAuth">
+        /* upsertMenuAuth */
+        INSERT INTO
+        T_MENU_AUTH (
+            AUTH_ID
+            , MENU_ID
+            , C_YN
+            , R_YN
+            , U_YN
+            , D_YN
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES
+        <foreach collection="updRows" item="data" separator=",">
+            (
+                #{authId}
+                , #{data.menuId}
+                , COALESCE(NULLIF(#{data.cYn}::TEXT, ''), 'N')
+                , COALESCE(NULLIF(#{data.rYn}::TEXT, ''), 'N')
+                , COALESCE(NULLIF(#{data.uYn}::TEXT, ''), 'N')
+                , COALESCE(NULLIF(#{data.dYn}::TEXT, ''), 'N')
+                , CURRENT_DATE
+                , #{loginUserId}
+                , CURRENT_DATE
+                , #{loginUserId}
+            )
+        </foreach>
+        ON CONFLICT (AUTH_ID, MENU_ID) DO UPDATE SET
+            C_YN = EXCLUDED.C_YN
+            , R_YN = EXCLUDED.R_YN
+            , U_YN = EXCLUDED.U_YN
+            , D_YN = EXCLUDED.D_YN
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = EXCLUDED.MDFR_ID
+    </insert>
+
+    <!-- 모든 권한을 뺀 행은 정리 -->
+    <delete id="deleteEmptyMenuAuth">
+        /* deleteEmptyMenuAuth */
+        DELETE
+        FROM
+            T_MENU_AUTH
+        WHERE
+            AUTH_ID = #{authId}
+            AND C_YN = 'N' AND R_YN = 'N' AND U_YN = 'N' AND D_YN = 'N'
+    </delete>
+</mapper>
