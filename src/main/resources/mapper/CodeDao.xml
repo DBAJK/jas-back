@@ -55,7 +55,7 @@
             T_CODE
         WHERE
             CODE_ID IN (
-                <foreach collection="deleteRows" item="data" separator=",">
+                <foreach collection="delRows" item="data" separator=",">
                     #{data.codeId}
                 </foreach>
             )
@@ -64,8 +64,21 @@
     <update id="updateResult">
         /* updateResult */
         UPDATE
-            T_CODE
+            T_CODE AS c
         SET
-            CODE_ID = #{codeId}
+            CODE_ID = v.codeId
+            , CODE_NM = v.codeNm
+            , CODE_DC = v.codeDc
+        FROM (
+            VALUES
+            <foreach collection="updRows" item="data" separator=",">
+                (
+                    #{data.codeId}
+                    , #{data.codeNm}
+                    , #{data.codeDc}
+                )
+            </foreach>
+        ) AS v(codeId, codeNm, codeDc)
+        WHERE c.CODE_ID = v.codeId
     </update>
 </mapper>

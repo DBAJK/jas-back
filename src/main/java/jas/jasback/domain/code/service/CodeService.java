@@ -24,10 +24,13 @@ public class CodeService {
     public BaseMap saveCode(BaseMap body) {
         BaseMap result = new BaseMap();
         System.out.println(body);
+        int insertResult = 0;
+        int deleteResult = 0;
+        int updateResult = 0;
 
-        int insertResult = codeDao.insertCode(updateQuery(body));
-        int deleteResult = codeDao.deleteResult(updateQuery(body));
-        int updateResult = codeDao.updateResult(updateQuery(body));
+        if(!((List<BaseMap>) body.get("addRows")).isEmpty()) insertResult = codeDao.insertCode(updateQuery(body));
+        if(!((List<BaseMap>) body.get("delRows")).isEmpty()) deleteResult = codeDao.deleteResult(updateQuery(body));
+        if(!((List<BaseMap>) body.get("updRows")).isEmpty()) updateResult = codeDao.updateResult(updateQuery(body));
 
         return result
             .set("insertResult", insertResult)
