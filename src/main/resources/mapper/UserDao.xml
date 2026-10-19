@@ -45,4 +45,49 @@
             USER_ID = #{id}
     </select>
 
+    <!-- ───────── 사용자 관리 (권한 부여) ───────── -->
+    <select id="selectUserList">
+        /* selectUserList : 비밀번호는 조회하지 않는다 */
+        SELECT
+            U.USER_ID
+            , U.USER_NM
+            , U.AUTH_ID
+            , TO_CHAR(U.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_USER U
+        WHERE
+            1=1
+            <if test="userId != null and userId != ''">
+                AND U.USER_ID LIKE '%' || #{userId} || '%'
+            </if>
+            <if test="userNm != null and userNm != ''">
+                AND U.USER_NM LIKE '%' || #{userNm} || '%'
+            </if>
+            <if test="authId != null and authId != ''">
+                AND U.AUTH_ID = #{authId}
+            </if>
+        ORDER BY
+            U.USER_ID
+    </select>
+
+    <update id="updateUserAuth">
+        /* updateUserAuth : 권한만 수정 (빈 값이면 권한 해제) */
+        UPDATE
+            T_USER AS u
+        SET
+            AUTH_ID = NULLIF(v.authId, '')
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        FROM (
+            VALUES
+            <foreach collection="updRows" item="data" separator=",">
+                (
+                    #{data.userId}
+                    , #{data.authId}::TEXT
+                )
+            </foreach>
+        ) AS v(userId, authId)
+        WHERE u.USER_ID = v.userId
+    </update>
+
 </mapper>

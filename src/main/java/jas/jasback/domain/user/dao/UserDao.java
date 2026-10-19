@@ -12,4 +12,8 @@ public interface UserDao {
     int getUserCheckIdYn(BaseMap body);
 
     int insertUser(BaseMap body);
+
+    List<BaseMap> selectUserList(BaseMap body);
+
+    int updateUserAuth(BaseMap body);
 }

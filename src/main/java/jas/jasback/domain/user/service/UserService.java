@@ -8,6 +8,7 @@ import jas.jasback.domain.user.dao.UserDao;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -66,6 +67,23 @@ public class UserService {
         }
 
         return treeList;
+    }
+
+    public List<BaseMap> selectUserList(BaseMap body) {
+        return userDao.selectUserList(body);
+    }
+
+    // 사용자 관리 : 변경된 사용자(updRows)의 권한만 저장
+    @Transactional
+    public BaseMap saveUserAuth(BaseMap body) {
+        BaseMap query = updateQuery(body);
+        int updateResult = 0;
+
+        if (body.get("updRows") instanceof List<?> rows && !rows.isEmpty()) {
+            updateResult = userDao.updateUserAuth(query);
+        }
+
+        return new BaseMap().set("updateResult", updateResult);
     }
 
     public BaseMap insertUser(BaseMap body) {
