@@ -3,20 +3,20 @@
 <mapper namespace="jas.jasback.domain.menu.dao.MenuDao">
 
     <!--
-        메뉴는 2depth 까지 : MENU_LVL 1(UPPER_MENU_ID NULL) → MENU_LVL 2(UPPER_MENU_ID = 1depth 메뉴 ID)
+        메뉴는 3depth 까지 : MENU_LVL 1(UPPER_MENU_ID NULL) → 2 → 3 (MENU_LVL = 상위 메뉴 MENU_LVL + 1, MenuService 에서 맞춤)
         MENU_ORD 는 같은 상위 메뉴 안에서의 순서. 형제 비교는 IS NOT DISTINCT FROM 으로 NULL(1depth) 까지 같은 그룹으로 본다
-        트리 순서 조회는 V_MENU_TREE (sql/menu_lvl_ddl.sql)
+        트리 순서 조회는 V_MENU_TREE (sql/menu_lvl3_ddl.sql)
         삭제는 소프트 삭제 (DEL_YN = 'Y', sql/menu_del_ddl.sql). V_MENU_TREE 는 삭제 메뉴를 빼고 보여주고,
         T_MENU 를 직접 읽는 쿼리는 모두 DEL_YN = 'N' 조건을 둔다 (삭제 메뉴는 없는 메뉴로 취급)
     -->
 
     <sql id="treeOrder">
-        ORDER BY ROOT_ORD, ROOT_ID::INTEGER, MENU_LVL, MENU_ORD, MENU_ID::INTEGER
+        ORDER BY ROOT_ORD, ROOT_ID::INTEGER, MID_ORD, MID_ID::INTEGER, MENU_LVL, MENU_ORD, MENU_ID::INTEGER
     </sql>
 
     <select id="getMenuList">
         /* getMenuList : 로그인 사용자 메뉴 (사용 메뉴 중 사용자의 권한이 조회(R) 가능한 메뉴만, 미사용 1depth 의 하위도 제외)
-           - 1depth 메뉴는 본인에게 조회 권한이 없어도 하위 메뉴 중 조회 가능한 것이 있으면 포함 (트리 유지)
+           - 1depth · 2depth 메뉴는 본인에게 조회 권한이 없어도 하위(자식 · 손자) 메뉴 중 조회 가능한 것이 있으면 포함 (트리 유지)
            - C_YN/R_YN/U_YN/D_YN : 해당 메뉴에서 사용자 권한의 등록/조회/수정/삭제 가능 여부 */
         SELECT
             M.MENU_ID
@@ -50,12 +50,14 @@
                             AND CA.AUTH_ID = U.AUTH_ID
                             AND CA.R_YN = 'Y'
                     WHERE
-                        C.UPPER_MENU_ID = M.MENU_ID
+                        (C.ROOT_ID = M.MENU_ID OR C.MID_ID = M.MENU_ID)
+                        AND C.MENU_LVL > M.MENU_LVL
                         AND C.USE_YN = 'Y'
+                        AND C.UPPER_USE_YN = 'Y'
                 )
             )
         ORDER BY
-            M.ROOT_ORD, M.ROOT_ID::INTEGER, M.MENU_LVL, M.MENU_ORD, M.MENU_ID::INTEGER
+            M.ROOT_ORD, M.ROOT_ID::INTEGER, M.MID_ORD, M.MID_ID::INTEGER, M.MENU_LVL, M.MENU_ORD, M.MENU_ID::INTEGER
     </select>
 
     <select id="getMenuManageList">
@@ -127,6 +129,30 @@
             AND DEL_YN = 'N'
     </select>
 
+    <select id="countSelfOrDescendantMenu" resultType="int">
+        /* countSelfOrDescendantMenu : targetMenuId 가 menuId 자신이거나 하위 메뉴인지 (순환 방지) */
+        WITH RECURSIVE D AS (
+            SELECT MENU_ID, 0 AS LVL FROM T_MENU WHERE MENU_ID = #{menuId}
+            UNION ALL
+            SELECT C.MENU_ID, D.LVL + 1
+            FROM T_MENU C JOIN D ON C.UPPER_MENU_ID = D.MENU_ID
+            WHERE C.DEL_YN = 'N' AND D.LVL &lt; 10
+        )
+        SELECT COUNT(*) FROM D WHERE MENU_ID = #{targetMenuId}
+    </select>
+
+    <select id="getSubtreeHeight" resultType="int">
+        /* getSubtreeHeight : 하위 메뉴 단계 수 (하위 없음 0, 자식만 1, 손자까지 2) */
+        WITH RECURSIVE D AS (
+            SELECT MENU_ID, 0 AS LVL FROM T_MENU WHERE MENU_ID = #{menuId}
+            UNION ALL
+            SELECT C.MENU_ID, D.LVL + 1
+            FROM T_MENU C JOIN D ON C.UPPER_MENU_ID = D.MENU_ID
+            WHERE C.DEL_YN = 'N' AND D.LVL &lt; 10
+        )
+        SELECT COALESCE(MAX(LVL), 0) FROM D
+    </select>
+
     <select id="countMenuUrl" resultType="int">
         /* countMenuUrl : 다른 메뉴가 같은 경로를 쓰는지 (삭제된 메뉴의 경로는 다시 쓸 수 있다) */
         SELECT
@@ -191,6 +217,28 @@
             , MDFR_ID = #{loginUserId}
         WHERE
             MENU_ID = #{menuId}
+    </update>
+
+    <update id="updateSubtreeMenuLvl">
+        /* updateSubtreeMenuLvl : 메뉴를 다른 깊이로 옮겼을 때 하위 메뉴들의 MENU_LVL 을 다시 맞춘다 */
+        WITH RECURSIVE D AS (
+            SELECT MENU_ID, #{menuLvl}::INTEGER AS LVL FROM T_MENU WHERE MENU_ID = #{menuId}
+            UNION ALL
+            SELECT C.MENU_ID, D.LVL + 1
+            FROM T_MENU C JOIN D ON C.UPPER_MENU_ID = D.MENU_ID
+            WHERE C.DEL_YN = 'N' AND D.LVL &lt; 10
+        )
+        UPDATE
+            T_MENU T
+        SET
+            MENU_LVL = D.LVL
+            , MDFCN_DT = CURRENT_TIMESTAMP
+            , MDFR_ID = #{loginUserId}
+        FROM
+            D
+        WHERE
+            T.MENU_ID = D.MENU_ID
+            AND T.MENU_LVL != D.LVL
     </update>
 
     <update id="swapMenuOrd">

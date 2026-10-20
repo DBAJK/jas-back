@@ -21,6 +21,8 @@ import static jas.jasback.com.utilQuery.updateQuery;
 public class MenuService {
     // 메뉴 경로 = 라우트 경로 = 프론트 src/views 아래 화면 파일 경로 (ex: /system/MenuManage)
     private static final Pattern MENU_URL_PATTERN = Pattern.compile("^(/[A-Za-z0-9_-]+)+$");
+    // 메뉴 최대 깊이 (1depth → 2depth → 3depth)
+    private static final int MAX_MENU_LVL = 3;
 
     private final MenuDao menuDao;
 
@@ -64,6 +66,12 @@ public class MenuService {
         }
 
         int res = menuDao.updateMenu(updateQuery(menu));
+        // 깊이가 바뀌었으면 하위 메뉴들의 MENU_LVL 도 함께 맞춘다
+        if (!Objects.equals(before.get("menuLvl"), menu.get("menuLvl"))) {
+            menuDao.updateSubtreeMenuLvl(updateQuery(new BaseMap()
+                    .set("menuId", menu.get("menuId"))
+                    .set("menuLvl", menu.get("menuLvl"))));
+        }
         menuDao.resequenceMenuOrd(menu);
         if (moved) {
             menuDao.resequenceMenuOrd(new BaseMap().set("upperMenuId", beforeUpperMenuId));
@@ -146,23 +154,30 @@ public class MenuService {
             throw new IllegalArgumentException("메뉴명을 입력해 주세요.");
         }
 
+        // 깊이 = 상위 메뉴 깊이 + 1 (상위 없음 = 1depth). 메뉴는 3depth 까지
         Object upperMenuId = menu.get("upperMenuId");
+        int menuLvl = 1;
         if (upperMenuId != null) {
             BaseMap parent = menuDao.getMenu(new BaseMap().set("menuId", upperMenuId));
             if (parent == null || parent.isEmpty()) {
                 throw new IllegalArgumentException("상위 메뉴가 존재하지 않습니다.");
             }
-            // 메뉴는 2depth 까지 : 상위는 1depth 만, 하위 메뉴를 가진 메뉴는 다른 메뉴 아래로 갈 수 없다
-            if (upperMenuId.equals(menu.get("menuId"))) {
-                throw new IllegalArgumentException("자기 자신을 상위 메뉴로 지정할 수 없습니다.");
+            // 수정 시 순환 방지 : 자기 자신이나 자기 하위 메뉴 아래로는 옮길 수 없다
+            if (menu.get("menuId") != null && menuDao.countSelfOrDescendantMenu(new BaseMap()
+                    .set("menuId", menu.get("menuId"))
+                    .set("targetMenuId", upperMenuId)) > 0) {
+                throw new IllegalArgumentException("자기 자신이나 하위 메뉴를 상위 메뉴로 지정할 수 없습니다.");
             }
-            if (((Number) parent.get("menuLvl")).intValue() != 1) {
-                throw new IllegalArgumentException("상위 메뉴는 1depth 메뉴만 선택할 수 있습니다.");
-            }
-            if (menu.get("menuId") != null && menuDao.countChildMenu(menu) > 0) {
-                throw new IllegalArgumentException("하위 메뉴가 있는 메뉴는 다른 메뉴 아래로 옮길 수 없습니다.");
-            }
+            menuLvl = ((Number) parent.get("menuLvl")).intValue() + 1;
         }
+        // 하위 메뉴를 가진 메뉴를 옮기면 하위까지 함께 내려가므로 가장 깊은 하위 메뉴 기준으로 검사
+        int subtreeHeight = menu.get("menuId") == null ? 0 : menuDao.getSubtreeHeight(menu);
+        if (menuLvl + subtreeHeight > MAX_MENU_LVL) {
+            throw new IllegalArgumentException(subtreeHeight == 0
+                    ? "메뉴는 " + MAX_MENU_LVL + "depth 까지 만들 수 있습니다."
+                    : "하위 메뉴까지 포함하면 " + MAX_MENU_LVL + "depth 를 넘어 옮길 수 없습니다.");
+        }
+        menu.set("menuLvl", menuLvl);
 
         Object menuUrl = menu.get("menuUrl");
         if (menuUrl != null) {
@@ -183,7 +198,7 @@ public class MenuService {
         return before;
     }
 
-    // 화면에서 넘어온 값 정리 : 빈 문자열은 NULL(상위 메뉴 NULL = 1depth), 깊이는 상위 메뉴 유무로 결정, 여부값 기본 'Y'
+    // 화면에서 넘어온 값 정리 : 빈 문자열은 NULL(상위 메뉴 NULL = 1depth), 여부값 기본 'Y'. 깊이(menuLvl)는 validateMenu 에서 결정
     private BaseMap normalize(BaseMap body) {
         String upperMenuId = text(body, "upperMenuId");
         String menuOrd = text(body, "menuOrd");
@@ -191,7 +206,6 @@ public class MenuService {
         return new BaseMap()
                 .set("menuId", text(body, "menuId"))
                 .set("upperMenuId", upperMenuId)
-                .set("menuLvl", upperMenuId == null ? 1 : 2)
                 .set("menuNm", text(body, "menuNm"))
                 .set("menuUrl", text(body, "menuUrl"))
                 .set("menuOrd", menuOrd == null ? null : Integer.valueOf(menuOrd))

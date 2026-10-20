@@ -19,11 +19,17 @@ public interface MenuDao {
 
     int countChildMenu(BaseMap body);
 
+    int countSelfOrDescendantMenu(BaseMap body);
+
+    int getSubtreeHeight(BaseMap body);
+
     int countMenuUrl(BaseMap body);
 
     int insertMenu(BaseMap body);
 
     int updateMenu(BaseMap body);
+
+    int updateSubtreeMenuLvl(BaseMap body);
 
     int swapMenuOrd(BaseMap body);
 
