@@ -71,6 +71,7 @@ public class MenuService {
         return new BaseMap().set("res", res);
     }
 
+    // 소프트 삭제 : DEL_YN = 'Y' 로 표시만 하고 행과 메뉴 권한은 보관한다 (sql/menu_del_ddl.sql)
     @Transactional
     public BaseMap deleteMenu(BaseMap body) {
         BaseMap menu = getMenuOrThrow(normalize(body));
@@ -78,7 +79,8 @@ public class MenuService {
             throw new IllegalStateException("하위 메뉴가 존재하여 삭제할 수 없습니다.");
         }
 
-        int res = menuDao.deleteMenu(menu);
+        int res = menuDao.deleteMenu(updateQuery(menu));
+        // 남은 형제 메뉴 정렬순서를 1..n 으로 다시 매긴다
         menuDao.resequenceMenuOrd(menu);
         return new BaseMap().set("res", res);
     }

@@ -6,6 +6,8 @@
         메뉴는 2depth 까지 : MENU_LVL 1(UPPER_MENU_ID NULL) → MENU_LVL 2(UPPER_MENU_ID = 1depth 메뉴 ID)
         MENU_ORD 는 같은 상위 메뉴 안에서의 순서. 형제 비교는 IS NOT DISTINCT FROM 으로 NULL(1depth) 까지 같은 그룹으로 본다
         트리 순서 조회는 V_MENU_TREE (sql/menu_lvl_ddl.sql)
+        삭제는 소프트 삭제 (DEL_YN = 'Y', sql/menu_del_ddl.sql). V_MENU_TREE 는 삭제 메뉴를 빼고 보여주고,
+        T_MENU 를 직접 읽는 쿼리는 모두 DEL_YN = 'N' 조건을 둔다 (삭제 메뉴는 없는 메뉴로 취급)
     -->
 
     <sql id="treeOrder">
@@ -88,6 +90,7 @@
             T_MENU
         WHERE
             MENU_ID = #{menuId}
+            AND DEL_YN = 'N'
     </select>
 
     <select id="getSiblingMenuByOrd">
@@ -99,6 +102,7 @@
         WHERE
             UPPER_MENU_ID IS NOT DISTINCT FROM #{upperMenuId}::VARCHAR
             AND MENU_ORD = #{menuOrd}::INTEGER
+            AND DEL_YN = 'N'
     </select>
 
     <select id="getNextMenuOrd" resultType="int">
@@ -109,6 +113,7 @@
             T_MENU
         WHERE
             UPPER_MENU_ID IS NOT DISTINCT FROM #{upperMenuId}::VARCHAR
+            AND DEL_YN = 'N'
     </select>
 
     <select id="countChildMenu" resultType="int">
@@ -119,16 +124,18 @@
             T_MENU
         WHERE
             UPPER_MENU_ID = #{menuId}
+            AND DEL_YN = 'N'
     </select>
 
     <select id="countMenuUrl" resultType="int">
-        /* countMenuUrl : 다른 메뉴가 같은 경로를 쓰는지 */
+        /* countMenuUrl : 다른 메뉴가 같은 경로를 쓰는지 (삭제된 메뉴의 경로는 다시 쓸 수 있다) */
         SELECT
             COUNT(*)
         FROM
             T_MENU
         WHERE
             MENU_URL = #{menuUrl}
+            AND DEL_YN = 'N'
             <if test="menuId != null">
             AND MENU_ID != #{menuId}
             </if>
@@ -212,18 +219,26 @@
                 T_MENU
             WHERE
                 UPPER_MENU_ID IS NOT DISTINCT FROM #{upperMenuId}::VARCHAR
+                AND DEL_YN = 'N'
         ) S
         WHERE
             T.MENU_ID = S.MENU_ID
             AND T.MENU_ORD != S.RN
     </update>
 
-    <delete id="deleteMenu">
-        /* deleteMenu */
-        DELETE FROM
+    <update id="deleteMenu">
+        /* deleteMenu : 소프트 삭제. 행과 메뉴 권한(T_MENU_AUTH)은 남기고 모든 조회에서 제외한다 */
+        UPDATE
             T_MENU
+        SET
+            DEL_YN = 'Y'
+            , DEL_DT = CURRENT_TIMESTAMP
+            , DELR_ID = #{loginUserId}
+            , MDFCN_DT = CURRENT_TIMESTAMP
+            , MDFR_ID = #{loginUserId}
         WHERE
             MENU_ID = #{menuId}
-    </delete>
+            AND DEL_YN = 'N'
+    </update>
 
 </mapper>
