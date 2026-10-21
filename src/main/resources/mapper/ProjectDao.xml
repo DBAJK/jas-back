@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.project.dao.ProjectDao">
+
+    <select id="selectProjectList">
+        /* selectProjectList */
+        SELECT
+            P.PROJECT_ID
+            , P.PROJECT_NM
+            , P.STATUS_CD
+            , TO_CHAR(P.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_PROJECT P
+        WHERE
+            P.DEL_YN = 'N'
+            <if test="projectNm != null and projectNm != ''">
+                AND P.PROJECT_NM LIKE '%' || #{projectNm} || '%'
+            </if>
+            <if test="statusCd != null and statusCd != ''">
+                AND P.STATUS_CD = #{statusCd}
+            </if>
+        ORDER BY
+            P.PROJECT_ID DESC
+    </select>
+
+    <select id="selectProject">
+        /* selectProject */
+        SELECT
+            P.PROJECT_ID
+            , P.PROJECT_NM
+            , P.PROJECT_DC
+            , P.STATUS_CD
+            , TO_CHAR(P.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_PROJECT P
+        WHERE
+            P.DEL_YN = 'N'
+            AND P.PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+    <insert id="insertProject">
+        /* insertProject */
+        INSERT INTO T_PROJECT (
+            PROJECT_ID
+            , PROJECT_NM
+            , PROJECT_DC
+            , STATUS_CD
+            , DEL_YN
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        ) VALUES (
+            NEXTVAL('SEQ_PROJECT')
+            , #{projectNm}
+            , #{projectDc}
+            , #{statusCd}
+            , 'N'
+            , CURRENT_DATE
+            , #{loginUserId}
+            , CURRENT_DATE
+            , #{loginUserId}
+        )
+    </insert>
+
+    <update id="updateProject">
+        /* updateProject */
+        UPDATE
+            T_PROJECT
+        SET
+            PROJECT_NM = #{projectNm}
+            , PROJECT_DC = #{projectDc}
+            , STATUS_CD = #{statusCd}
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND DEL_YN = 'N'
+    </update>
+
+    <update id="deleteProject">
+        /* deleteProject */
+        UPDATE
+            T_PROJECT
+        SET
+            DEL_YN = 'Y'
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+    </update>
+
+    <!-- ───────── 프로젝트 접근 가능 사용자 ───────── -->
+    <select id="selectProjectUserList">
+        /* selectProjectUserList */
+        SELECT
+            PU.USER_ID
+            , U.USER_NM
+            , A.AUTH_NM
+            , TO_CHAR(PU.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_PROJECT_USER PU
+            JOIN T_USER U
+                ON U.USER_ID = PU.USER_ID
+            LEFT JOIN T_AUTH A
+                ON A.AUTH_ID = U.AUTH_ID
+        WHERE
+            PU.PROJECT_ID = #{projectId}::INTEGER
+        ORDER BY
+            U.USER_NM, PU.USER_ID
+    </select>
+
+    <!-- 이미 매핑된 사용자는 건너뛴다 -->
+    <insert id="insertProjectUser">
+        /* insertProjectUser */
+        INSERT INTO
+        T_PROJECT_USER (
+            PROJECT_ID
+            , USER_ID
+            , CRT_DT
+            , CREATR_ID
+        ) VALUES
+        <foreach collection="addRows" item="data" separator=",">
+            (
+                #{projectId}::INTEGER
+                , #{data.userId}
+                , CURRENT_DATE
+                , #{loginUserId}
+            )
+        </foreach>
+        ON CONFLICT (PROJECT_ID, USER_ID) DO NOTHING
+    </insert>
+
+    <delete id="deleteProjectUser">
+        /* deleteProjectUser */
+        DELETE
+        FROM
+            T_PROJECT_USER
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND USER_ID IN (
+                <foreach collection="delRows" item="data" separator=",">
+                    #{data.userId}
+                </foreach>
+            )
+    </delete>
+</mapper>
