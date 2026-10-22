@@ -50,6 +50,11 @@ public class ProjectService {
         return new BaseMap().set("res", projectDao.deleteProject(updateQuery(project)));
     }
 
+    // 로그인 응답 / 세션 갱신용 : { projectList : [{ projectId, projectNm, statusCd }] } (내가 속한 프로젝트)
+    public BaseMap getSessionProject(String userId) {
+        return new BaseMap().set("projectList", projectDao.selectMyProjectList(new BaseMap().set("userId", userId)));
+    }
+
     public List<BaseMap> selectProjectUserList(BaseMap body) {
         return projectDao.selectProjectUserList(body);
     }

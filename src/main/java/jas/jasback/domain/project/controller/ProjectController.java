@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+import static jas.jasback.com.utilQuery.updateQuery;
+
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/project")
@@ -32,6 +34,12 @@ public class ProjectController {
     @PutMapping()
     public BaseMap updateProject(@RequestBody BaseMap body) {
         return projectService.updateProject(body);
+    }
+
+    @GetMapping("/session")
+    public BaseMap getSessionProject(@QueryParam BaseMap body) {
+        // 로그인한 사용자(JWT) 기준으로 내가 속한 프로젝트
+        return projectService.getSessionProject((String) updateQuery(body).get("loginUserId"));
     }
 
     @GetMapping("/user")

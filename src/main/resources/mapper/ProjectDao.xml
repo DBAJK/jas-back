@@ -90,6 +90,24 @@
             PROJECT_ID = #{projectId}::INTEGER
     </update>
 
+    <!-- 로그인 시 내려주는 내가 속한 프로젝트 (상단 프로젝트 선택 옵션) -->
+    <select id="selectMyProjectList">
+        /* selectMyProjectList */
+        SELECT
+            P.PROJECT_ID
+            , P.PROJECT_NM
+            , P.STATUS_CD
+        FROM
+            T_PROJECT P
+            JOIN T_PROJECT_USER PU
+                ON PU.PROJECT_ID = P.PROJECT_ID
+                AND PU.USER_ID = #{userId}
+        WHERE
+            P.DEL_YN = 'N'
+        ORDER BY
+            P.PROJECT_NM, P.PROJECT_ID
+    </select>
+
     <!-- ───────── 프로젝트 접근 가능 사용자 ───────── -->
     <select id="selectProjectUserList">
         /* selectProjectUserList */

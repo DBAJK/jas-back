@@ -4,6 +4,7 @@ import jas.jasback.com.BaseMap;
 import jas.jasback.com.security.jwt.JwtUtil;
 import jas.jasback.domain.code.service.CodeService;
 import jas.jasback.domain.menu.service.MenuService;
+import jas.jasback.domain.project.service.ProjectService;
 import jas.jasback.domain.user.dao.UserDao;
 
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ public class UserService {
     private final UserDao userDao;
     private final MenuService menuService;
     private final CodeService codeService;
+    private final ProjectService projectService;
     private final JwtUtil jwtProvider;
 
     public BaseMap userLogin(BaseMap body) {
@@ -35,6 +37,7 @@ public class UserService {
             // 사용자의 권한이 조회 가능한 메뉴만 내려준다
             res.putAll(menuService.getSessionMenu(new BaseMap().set("userId", userInfo.getString("userId"))));
             res.putAll(codeService.getSessionCode());
+            res.putAll(projectService.getSessionProject(userInfo.getString("userId")));
         }
         res.set("flag", !userInfo.isEmpty());
         res.set("userInfo", userInfo);

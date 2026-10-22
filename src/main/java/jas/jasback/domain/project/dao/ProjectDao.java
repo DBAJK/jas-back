@@ -17,6 +17,8 @@ public interface ProjectDao {
 
     int deleteProject(BaseMap body);
 
+    List<BaseMap> selectMyProjectList(BaseMap body);
+
     List<BaseMap> selectProjectUserList(BaseMap body);
 
     int insertProjectUser(BaseMap body);
