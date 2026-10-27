@@ -1,6 +1,7 @@
 package jas.jasback.domain.project.service;
 
 import jas.jasback.com.BaseMap;
+import jas.jasback.domain.chat.service.ChatService;
 import jas.jasback.domain.project.dao.ProjectDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import static jas.jasback.com.utilQuery.updateQuery;
 @RequiredArgsConstructor
 public class ProjectService {
     private final ProjectDao projectDao;
+    private final ChatService chatService;
 
     public List<BaseMap> selectProjectList(BaseMap body) {
         return projectDao.selectProjectList(body);
@@ -28,7 +30,11 @@ public class ProjectService {
     public BaseMap insertProject(BaseMap body) {
         BaseMap project = normalize(body);
         validate(project);
-        return new BaseMap().set("res", projectDao.insertProject(updateQuery(project)));
+        BaseMap query = updateQuery(project);
+        int res = projectDao.insertProject(query);
+        // 채팅은 프로젝트마다 다르다 : 협의 · 승인 채널을 함께 만든다 (표준봇 DM 은 사용자가 처음 들어올 때)
+        chatService.createProjectChannels(query.get("projectId"), query.getString("loginUserId"));
+        return new BaseMap().set("res", res).set("projectId", query.get("projectId"));
     }
 
     @Transactional
@@ -47,7 +53,9 @@ public class ProjectService {
         if (project.get("projectId") == null) {
             throw new IllegalArgumentException("프로젝트가 존재하지 않습니다.");
         }
-        return new BaseMap().set("res", projectDao.deleteProject(updateQuery(project)));
+        int res = projectDao.deleteProject(updateQuery(project));
+        chatService.closeProjectChannels(project.get("projectId"));
+        return new BaseMap().set("res", res);
     }
 
     // 로그인 응답 / 세션 갱신용 : { projectList : [{ projectId, projectNm, statusCd }] } (내가 속한 프로젝트)

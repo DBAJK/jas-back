@@ -1,0 +1,341 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.chat.dao.ChatDao">
+
+    <sql id="messageColumns">
+        M.MSG_ID
+        , M.CHANNEL_ID
+        , M.SNDR_ID
+        , CASE WHEN M.SNDR_ID = 'BOT' THEN '표준봇' ELSE COALESCE(U.USER_NM, M.SNDR_ID) END AS SNDR_NM
+        , M.MSG_SE
+        , M.MSG_CN
+        , M.CARD_SE
+        , M.CARD_DATA
+        , M.FILE_NM
+        , M.PIN_YN
+        , TO_CHAR(M.CRT_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS CRT_DT
+    </sql>
+
+    <!--
+        채널은 프로젝트마다 다르다 (sql/chat_project_channel.sql)
+          PROJECT_ID = 선택한 프로젝트 : 협의 · 승인 · 표준봇 DM
+          PROJECT_ID IS NULL          : 모든 프로젝트 공용 채널 (지금은 없음. 시큐어코딩은 별도 메뉴로 뺐다)
+    -->
+    <sql id="channelScope">
+        C.USE_YN = 'Y'
+        AND (C.PROJECT_ID = #{projectId}::INTEGER OR C.PROJECT_ID IS NULL)
+        AND (C.CHANNEL_SE != 'DM' OR C.OWNER_ID = #{userId})
+        AND (C.CHANNEL_SE != 'APPROVAL' OR #{mngrYn} = 'Y')
+    </sql>
+
+    <insert id="insertDmChannel">
+        /* insertDmChannel : 사용자 · 프로젝트마다 1개 (기존 DM_{사용자ID} 채널은 1번 프로젝트로 옮겨 그대로 쓴다) */
+        INSERT INTO T_CHAT_CHANNEL (
+            CHANNEL_ID
+            , CHANNEL_NM
+            , CHANNEL_SE
+            , CHANNEL_DC
+            , OWNER_ID
+            , PROJECT_ID
+            , SORT_ORD
+            , CREATR_ID
+        )
+        SELECT
+            #{channelId}
+            , '표준봇'
+            , 'DM'
+            , '표준단어 · 용어 조회 · 신청 · 검증'
+            , #{userId}
+            , #{projectId}::INTEGER
+            , 999
+            , #{userId}
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM T_CHAT_CHANNEL
+            WHERE CHANNEL_SE = 'DM'
+                AND OWNER_ID = #{userId}
+                AND PROJECT_ID = #{projectId}::INTEGER
+        )
+        ON CONFLICT (CHANNEL_ID) DO NOTHING
+    </insert>
+
+    <insert id="insertProjectChannels">
+        /* insertProjectChannels : 프로젝트를 만들 때 협의 · 승인 채널을 함께 만든다 */
+        INSERT INTO T_CHAT_CHANNEL (CHANNEL_ID, CHANNEL_NM, CHANNEL_SE, CHANNEL_DC, PROJECT_ID, SORT_ORD, CREATR_ID)
+        VALUES
+            ('P' || #{projectId} || '_TALK', '표준화-협의', 'GENERAL', '데이터 표준 신청 · 검증 협의 채널', #{projectId}::INTEGER, 1, #{loginUserId})
+            , ('P' || #{projectId} || '_APPROVAL', '승인-처리', 'APPROVAL', '신청 건 승인 · 반려 (표준관리자 전용)', #{projectId}::INTEGER, 3, #{loginUserId})
+        ON CONFLICT (CHANNEL_ID) DO NOTHING
+    </insert>
+
+    <update id="closeProjectChannels">
+        /* closeProjectChannels : 프로젝트를 삭제하면 그 프로젝트 채널을 닫는다 (메시지는 남긴다) */
+        UPDATE T_CHAT_CHANNEL
+        SET USE_YN = 'N'
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+    </update>
+
+    <insert id="joinPublicChannels">
+        /* joinPublicChannels */
+        INSERT INTO T_CHAT_CHANNEL_MBR (CHANNEL_ID, USER_ID)
+        SELECT
+            C.CHANNEL_ID
+            , #{userId}
+        FROM
+            T_CHAT_CHANNEL C
+        WHERE
+            <include refid="channelScope"/>
+        ON CONFLICT (CHANNEL_ID, USER_ID) DO NOTHING
+    </insert>
+
+    <insert id="joinChannel">
+        /* joinChannel */
+        INSERT INTO T_CHAT_CHANNEL_MBR (CHANNEL_ID, USER_ID)
+        VALUES (#{channelId}, #{userId})
+        ON CONFLICT (CHANNEL_ID, USER_ID) DO NOTHING
+    </insert>
+
+    <select id="getChannelList" resultType="BaseMap">
+        /* getChannelList */
+        SELECT
+            C.CHANNEL_ID
+            , C.CHANNEL_NM
+            , C.CHANNEL_SE
+            , C.CHANNEL_DC
+            , C.PROJECT_ID
+            , P.PROJECT_NM AS PROJ_NM
+            , (
+                SELECT COUNT(*)
+                FROM T_CHAT_MSG M
+                WHERE M.CHANNEL_ID = C.CHANNEL_ID
+                    AND M.DEL_YN = 'N'
+                    AND M.SNDR_ID != #{userId}
+                    AND M.MSG_ID > COALESCE(MB.LAST_READ_MSG_ID, 0)
+            ) AS UNREAD_CNT
+        FROM
+            T_CHAT_CHANNEL C
+            LEFT JOIN T_CHAT_CHANNEL_MBR MB
+                ON MB.CHANNEL_ID = C.CHANNEL_ID
+                AND MB.USER_ID = #{userId}
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = C.PROJECT_ID
+        WHERE
+            <include refid="channelScope"/>
+        ORDER BY
+            C.SORT_ORD, C.CHANNEL_NM
+    </select>
+
+    <select id="getChannel" resultType="BaseMap">
+        /* getChannel */
+        SELECT
+            C.CHANNEL_ID
+            , C.CHANNEL_NM
+            , C.CHANNEL_SE
+            , C.CHANNEL_DC
+            , C.PROJECT_ID
+            , P.PROJECT_NM AS PROJ_NM
+            , C.OWNER_ID
+            , TO_CHAR(C.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_CHAT_CHANNEL C
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = C.PROJECT_ID
+        WHERE
+            C.CHANNEL_ID = #{channelId}
+            AND C.USE_YN = 'Y'
+    </select>
+
+    <select id="getChannelBySe" resultType="BaseMap">
+        /* getChannelBySe : 프로젝트의 채널 (승인 채널 등) */
+        SELECT
+            CHANNEL_ID
+            , CHANNEL_NM
+            , CHANNEL_SE
+            , PROJECT_ID
+        FROM
+            T_CHAT_CHANNEL
+        WHERE
+            CHANNEL_SE = #{channelSe}
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND USE_YN = 'Y'
+        ORDER BY SORT_ORD
+        LIMIT 1
+    </select>
+
+    <select id="getChannelMemberCount" resultType="BaseMap">
+        /* getChannelMemberCount : 표준관리자는 채널 프로젝트의 관리자 (공용 채널은 어느 프로젝트든) */
+        SELECT
+            COUNT(*) FILTER (WHERE X.MNGR_YN) AS MNGR_CNT
+            , COUNT(*) FILTER (WHERE NOT X.MNGR_YN) AS RQSTR_CNT
+        FROM (
+            SELECT
+                EXISTS (
+                    SELECT 1
+                    FROM T_STD_MNGR G
+                    WHERE G.USER_ID = MB.USER_ID
+                        AND G.USE_YN = 'Y'
+                        AND (C.PROJECT_ID IS NULL OR G.PROJECT_ID = C.PROJECT_ID)
+                ) AS MNGR_YN
+            FROM
+                T_CHAT_CHANNEL_MBR MB
+                JOIN T_CHAT_CHANNEL C ON C.CHANNEL_ID = MB.CHANNEL_ID
+            WHERE
+                MB.CHANNEL_ID = #{channelId}
+        ) X
+    </select>
+
+    <select id="getMessageList" resultType="BaseMap">
+        /* getMessageList */
+        SELECT
+            <include refid="messageColumns"/>
+        FROM
+            T_CHAT_MSG M
+            LEFT JOIN T_USER U ON U.USER_ID = M.SNDR_ID
+        WHERE
+            M.CHANNEL_ID = #{channelId}
+            AND M.DEL_YN = 'N'
+            <if test="beforeMsgId != null">
+                <![CDATA[ AND M.MSG_ID < #{beforeMsgId}::BIGINT ]]>
+            </if>
+        ORDER BY M.MSG_ID DESC
+        LIMIT #{size}::INTEGER
+    </select>
+
+    <select id="getMessage" resultType="BaseMap">
+        /* getMessage */
+        SELECT
+            <include refid="messageColumns"/>
+        FROM
+            T_CHAT_MSG M
+            LEFT JOIN T_USER U ON U.USER_ID = M.SNDR_ID
+        WHERE
+            M.MSG_ID = #{msgId}::BIGINT
+    </select>
+
+    <select id="searchMessageList" resultType="BaseMap">
+        /* searchMessageList */
+        SELECT
+            <include refid="messageColumns"/>
+        FROM
+            T_CHAT_MSG M
+            LEFT JOIN T_USER U ON U.USER_ID = M.SNDR_ID
+        WHERE
+            M.CHANNEL_ID = #{channelId}
+            AND M.DEL_YN = 'N'
+            AND (
+                M.MSG_CN ILIKE '%' || #{keyword} || '%' ESCAPE '\'
+                OR M.CARD_DATA ILIKE '%' || #{keyword} || '%' ESCAPE '\'
+            )
+        ORDER BY M.MSG_ID DESC
+        LIMIT 30
+    </select>
+
+    <select id="getPinMessageList" resultType="BaseMap">
+        /* getPinMessageList */
+        SELECT
+            <include refid="messageColumns"/>
+        FROM
+            T_CHAT_MSG M
+            LEFT JOIN T_USER U ON U.USER_ID = M.SNDR_ID
+        WHERE
+            M.CHANNEL_ID = #{channelId}
+            AND M.DEL_YN = 'N'
+            AND M.PIN_YN = 'Y'
+        ORDER BY M.MSG_ID DESC
+    </select>
+
+    <insert id="insertMessage" useGeneratedKeys="true" keyProperty="msg_id" keyColumn="msg_id">
+        /* insertMessage */
+        INSERT INTO T_CHAT_MSG (
+            CHANNEL_ID
+            , SNDR_ID
+            , MSG_SE
+            , MSG_CN
+            , CARD_SE
+            , CARD_DATA
+            , FILE_NM
+        ) VALUES (
+            #{channelId}
+            , #{sndrId}
+            , #{msgSe}
+            , #{msgCn}
+            , #{cardSe}
+            , #{cardData}
+            , #{fileNm}
+        )
+    </insert>
+
+    <update id="updateCardData">
+        /* updateCardData */
+        UPDATE
+            T_CHAT_MSG
+        SET
+            CARD_DATA = #{cardData}
+            , MDFCN_DT = NOW()
+        WHERE
+            MSG_ID = #{msgId}::BIGINT
+    </update>
+
+    <update id="updatePin">
+        /* updatePin */
+        UPDATE
+            T_CHAT_MSG
+        SET
+            PIN_YN = #{pinYn}
+            , MDFCN_DT = NOW()
+        WHERE
+            MSG_ID = #{msgId}::BIGINT
+    </update>
+
+    <update id="updateLastRead">
+        /* updateLastRead */
+        UPDATE
+            T_CHAT_CHANNEL_MBR
+        SET
+            LAST_READ_MSG_ID = GREATEST(LAST_READ_MSG_ID, #{msgId}::BIGINT)
+        WHERE
+            CHANNEL_ID = #{channelId}
+            AND USER_ID = #{userId}
+    </update>
+
+    <select id="getManagerCount" resultType="int">
+        /* getManagerCount */
+        SELECT
+            COUNT(*)
+        FROM
+            T_STD_MNGR
+        WHERE
+            USER_ID = #{userId}
+            AND USE_YN = 'Y'
+            <if test="projectId != null">
+                AND PROJECT_ID = #{projectId}::INTEGER
+            </if>
+    </select>
+
+    <select id="getManagerList" resultType="BaseMap">
+        /* getManagerList */
+        SELECT
+            G.USER_ID
+            , COALESCE(U.USER_NM, G.USER_ID) AS USER_NM
+            , G.MNGR_SE
+        FROM
+            T_STD_MNGR G
+            LEFT JOIN T_USER U ON U.USER_ID = G.USER_ID
+        WHERE
+            G.USE_YN = 'Y'
+            <if test="projectId != null">
+                AND G.PROJECT_ID = #{projectId}::INTEGER
+            </if>
+        ORDER BY
+            G.MNGR_SE DESC, G.CRT_DT
+    </select>
+
+    <select id="getUserNm" resultType="string">
+        /* getUserNm */
+        SELECT
+            USER_NM
+        FROM
+            T_USER
+        WHERE
+            USER_ID = #{userId}
+    </select>
+
+</mapper>

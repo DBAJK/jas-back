@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.std.dao.StdDicDao">
+
+    <!--
+        표준사전 관리 화면 조회 (UID_DST_DIC_001 표준단어 관리 / UID_DST_DIC_002 표준용어 관리)
+        SRC_SE  : JAS 자체 · MCEE 기후부 · KECO 환경공단 · MOIS 행정안전부 · HWIS2 2차 (sql/std_dic_ddl.sql)
+        STTS_CD : USE(사용) · PENDING(승인대기) · DEPRECATED(폐기예정) · VERIFY(검증필요)
+        자체 표준 단어의 도메인은 영문약어와 분류어가 같은 자체 도메인, 원천 사전 단어는 도메인 분류명(DMN_CL_NM)
+        원천 사전은 출처당 수천 ~ 수만 건이라 화면 조회는 최대 1,000건
+        프로젝트 : 선택한 프로젝트(projectId)의 행 + 모든 프로젝트가 같이 보는 원천 사전(PROJECT_ID NULL)
+    -->
+
+    <sql id="srcSeName">
+        CASE ${alias}.SRC_SE
+            WHEN 'JAS' THEN '자체'
+            WHEN 'MCEE' THEN '기후부'
+            WHEN 'KECO' THEN '환경공단'
+            WHEN 'MOIS' THEN '행정안전부'
+            WHEN 'HWIS2' THEN '2차'
+            ELSE ${alias}.SRC_SE
+        END AS SRC_SE_NM
+    </sql>
+
+    <sql id="projectWhere">
+        AND (${alias}.PROJECT_ID = #{projectId}::INTEGER OR ${alias}.PROJECT_ID IS NULL)
+    </sql>
+
+    <sql id="srcSeWhere">
+        <if test="srcSe != null and srcSe != ''">
+            AND ${alias}.SRC_SE = #{srcSe}
+        </if>
+    </sql>
+
+    <select id="getWordList" resultType="BaseMap">
+        /* getWordList : 표준단어 목록 */
+        SELECT
+            W.WORD_ID
+            , W.SRC_SE
+            , <include refid="srcSeName"><property name="alias" value="W"/></include>
+            , W.WORD_NM
+            , W.ENG_NM
+            , W.ENG_ABBR_NM
+            , COALESCE(W.WORD_SE, '명사') AS WORD_SE
+            , W.FRM_WORD_YN
+            , D.DMN_ABBR
+            , COALESCE(D.DMN_NM, W.DMN_CL_NM) AS DMN_NM
+            , W.WORD_DC
+            , COALESCE(W.STTS_CD, 'USE') AS STTS_CD
+            , W.RPLC_WORD_ID
+            , R.WORD_NM AS RPLC_WORD_NM
+            , R.ENG_ABBR_NM AS RPLC_ENG_ABBR_NM
+            , TO_CHAR(W.RPLC_DT, 'YYYY-MM-DD') AS RPLC_DT
+            , COALESCE(U.USER_NM, W.CREATR_ID) AS CREATR_NM
+            , TO_CHAR(W.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_STD_WORD W
+            LEFT JOIN T_STD_DOMAIN D ON W.SRC_SE = 'JAS' AND D.SRC_SE = 'JAS' AND D.PROJECT_ID = W.PROJECT_ID AND D.USE_YN = 'Y' AND D.DMN_ABBR = W.ENG_ABBR_NM
+            LEFT JOIN T_STD_WORD R ON R.WORD_ID = W.RPLC_WORD_ID
+            LEFT JOIN T_USER U ON U.USER_ID = W.CREATR_ID
+        WHERE
+            W.USE_YN = 'Y'
+            <include refid="projectWhere"><property name="alias" value="W"/></include>
+            <include refid="srcSeWhere"><property name="alias" value="W"/></include>
+            <if test="sttsCd != null and sttsCd != ''">
+                AND COALESCE(W.STTS_CD, 'USE') = #{sttsCd}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    W.WORD_NM LIKE '%' || #{keyword} || '%'
+                    OR UPPER(W.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    OR UPPER(W.ENG_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                )
+            </if>
+        ORDER BY
+            W.WORD_NM, W.SRC_SE
+        LIMIT 1000
+    </select>
+
+    <select id="getSynonymList" resultType="BaseMap">
+        /* getSynonymList : 동의어(유사어) 목록 */
+        SELECT
+            S.SYN_ID
+            , S.SYN_NM
+            , S.SYN_ABBR
+            , S.STD_SE
+            , CASE S.STD_SE WHEN 'WORD' THEN '단어' WHEN 'TERM' THEN '용어' END AS STD_SE_NM
+            , COALESCE(SW.WORD_NM, ST.TERM_NM) AS STD_NM
+            , COALESCE(SW.ENG_ABBR_NM, ST.ENG_ABBR_NM) AS STD_ABBR
+            , COALESCE(U.USER_NM, S.CREATR_ID) AS CREATR_NM
+            , TO_CHAR(S.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_STD_SYNONYM S
+            LEFT JOIN T_STD_WORD SW ON S.STD_SE = 'WORD' AND SW.WORD_ID = S.STD_ID
+            LEFT JOIN T_STD_TERM ST ON S.STD_SE = 'TERM' AND ST.TERM_ID = S.STD_ID
+            LEFT JOIN T_USER U ON U.USER_ID = S.CREATR_ID
+        WHERE
+            S.USE_YN = 'Y'
+            <include refid="projectWhere"><property name="alias" value="S"/></include>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    S.SYN_NM LIKE '%' || #{keyword} || '%'
+                    OR COALESCE(SW.WORD_NM, ST.TERM_NM) LIKE '%' || #{keyword} || '%'
+                )
+            </if>
+        ORDER BY
+            S.SYN_NM
+        LIMIT 1000
+    </select>
+
+    <select id="getTermList" resultType="BaseMap">
+        /* getTermList : 표준용어 목록 (구성 단어 · 도메인 매핑) */
+        SELECT
+            T.TERM_ID
+            , T.SRC_SE
+            , <include refid="srcSeName"><property name="alias" value="T"/></include>
+            , T.TERM_NM
+            , T.ENG_ABBR_NM
+            , T.TERM_DC
+            , T.CMPS_WORD_NM
+            , T.PRVC_YN
+            , T.ENCPT_YN
+            , T.DMN_ID
+            , D.DMN_NM
+            , D.DMN_ABBR
+            , D.DATA_TYPE
+            , COALESCE(T.STTS_CD, 'USE') AS STTS_CD
+            , COALESCE(U.USER_NM, T.CREATR_ID) AS CREATR_NM
+            , TO_CHAR(T.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_STD_TERM T
+            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+            LEFT JOIN T_USER U ON U.USER_ID = T.CREATR_ID
+        WHERE
+            T.USE_YN = 'Y'
+            <include refid="projectWhere"><property name="alias" value="T"/></include>
+            <include refid="srcSeWhere"><property name="alias" value="T"/></include>
+            <if test="dmnId != null and dmnId != ''">
+                AND T.DMN_ID = #{dmnId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    T.TERM_NM LIKE '%' || #{keyword} || '%'
+                    OR UPPER(T.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                )
+            </if>
+        ORDER BY
+            T.TERM_NM, T.SRC_SE
+        LIMIT 1000
+    </select>
+
+    <select id="getDomainList" resultType="BaseMap">
+        /* getDomainList : 도메인 목록 (사용 용어 수 포함) */
+        SELECT
+            D.DMN_ID
+            , D.SRC_SE
+            , <include refid="srcSeName"><property name="alias" value="D"/></include>
+            , D.DMN_NM
+            , D.DMN_ABBR
+            , D.DMN_GROUP_NM
+            , D.DATA_TYPE
+            , D.DATA_LEN
+            , D.DATA_SCALE
+            , D.DMN_DC
+            , COALESCE(C.TERM_CNT, 0) AS TERM_CNT
+            , COALESCE(U.USER_NM, D.CREATR_ID) AS CREATR_NM
+            , TO_CHAR(D.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+        FROM
+            T_STD_DOMAIN D
+            LEFT JOIN (
+                SELECT DMN_ID, COUNT(*) AS TERM_CNT FROM T_STD_TERM WHERE USE_YN = 'Y' GROUP BY DMN_ID
+            ) C ON C.DMN_ID = D.DMN_ID
+            LEFT JOIN T_USER U ON U.USER_ID = D.CREATR_ID
+        WHERE
+            D.USE_YN = 'Y'
+            <include refid="projectWhere"><property name="alias" value="D"/></include>
+            <include refid="srcSeWhere"><property name="alias" value="D"/></include>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    D.DMN_NM LIKE '%' || #{keyword} || '%'
+                    OR UPPER(D.DMN_ABBR) LIKE '%' || UPPER(#{keyword}) || '%'
+                )
+            </if>
+        ORDER BY
+            D.SRC_SE, D.DMN_NM
+        LIMIT 1000
+    </select>
+
+</mapper>

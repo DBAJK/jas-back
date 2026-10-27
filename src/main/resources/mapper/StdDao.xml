@@ -1,0 +1,766 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.chat.dao.StdDao">
+
+    <!--
+        채팅 표준봇은 선택한 프로젝트(projectId)의 자체 표준(SRC_SE = 'JAS')만 조회 · 등록한다
+        원천 사전(기후부 · 환경공단 · 행정안전부 · 2차)은 같은 출처 안에서도 약어가 중복되므로 봇 판정에서 제외 (sql/std_dic_ddl.sql)
+    -->
+
+    <!-- ═══════════════ 조회 ═══════════════ -->
+
+    <select id="searchStdList" resultType="BaseMap">
+        /* searchStdList : 표준단어 · 표준용어 · 동의어 앞글자 검색 */
+        SELECT
+            *
+        FROM (
+            SELECT
+                'WORD' AS STD_SE
+                , W.WORD_ID AS STD_ID
+                , W.WORD_NM AS STD_NM
+                , W.ENG_ABBR_NM
+                , COALESCE(W.WORD_SE, '명사') AS FORM_NM
+                , COALESCE(W.STTS_CD, 'USE') AS STTS_CD
+                , R.WORD_NM AS REF_NM
+                , R.ENG_ABBR_NM AS REF_ABBR
+                , TO_CHAR(W.RPLC_DT, 'YYYY-MM-DD') AS RPLC_DT
+                , 1 AS SE_ORD
+            FROM
+                T_STD_WORD W
+                LEFT JOIN T_STD_WORD R ON R.WORD_ID = W.RPLC_WORD_ID
+            WHERE
+                W.USE_YN = 'Y'
+                AND W.SRC_SE = 'JAS'
+                AND W.PROJECT_ID = #{projectId}::INTEGER
+                AND (
+                    W.WORD_NM LIKE #{keyword} || '%' ESCAPE '\'
+                    OR UPPER(W.ENG_ABBR_NM) LIKE UPPER(#{keyword}) || '%' ESCAPE '\'
+                )
+            UNION ALL
+            SELECT
+                'TERM'
+                , T.TERM_ID
+                , T.TERM_NM
+                , T.ENG_ABBR_NM
+                , '용어'
+                , T.STTS_CD
+                , NULL
+                , NULL
+                , NULL
+                , 2
+            FROM
+                T_STD_TERM T
+            WHERE
+                T.USE_YN = 'Y'
+                AND T.SRC_SE = 'JAS'
+                AND T.PROJECT_ID = #{projectId}::INTEGER
+                AND (
+                    T.TERM_NM LIKE #{keyword} || '%' ESCAPE '\'
+                    OR UPPER(T.ENG_ABBR_NM) LIKE UPPER(#{keyword}) || '%' ESCAPE '\'
+                )
+            UNION ALL
+            SELECT
+                'SYN'
+                , S.SYN_ID::TEXT
+                , S.SYN_NM
+                , S.SYN_ABBR
+                , '동의어'
+                , 'USE'
+                , COALESCE(SW.WORD_NM, ST.TERM_NM)
+                , COALESCE(SW.ENG_ABBR_NM, ST.ENG_ABBR_NM)
+                , NULL
+                , 3
+            FROM
+                T_STD_SYNONYM S
+                LEFT JOIN T_STD_WORD SW ON S.STD_SE = 'WORD' AND SW.WORD_ID = S.STD_ID
+                LEFT JOIN T_STD_TERM ST ON S.STD_SE = 'TERM' AND ST.TERM_ID = S.STD_ID
+            WHERE
+                S.USE_YN = 'Y'
+                AND S.PROJECT_ID = #{projectId}::INTEGER
+                AND (
+                    S.SYN_NM LIKE #{keyword} || '%' ESCAPE '\'
+                    OR UPPER(COALESCE(S.SYN_ABBR, '')) LIKE UPPER(#{keyword}) || '%' ESCAPE '\'
+                )
+        ) X
+        ORDER BY
+            X.SE_ORD, LENGTH(X.STD_NM), X.STD_NM
+        LIMIT #{limit}::INTEGER
+    </select>
+
+    <select id="getSimilarStdList" resultType="BaseMap">
+        /* getSimilarStdList : pg_trgm 유사도 상위 5건 */
+        SELECT
+            *
+        FROM (
+            SELECT
+                'WORD' AS STD_SE
+                , WORD_NM AS STD_NM
+                , ENG_ABBR_NM
+                , COALESCE(STTS_CD, 'USE') AS STTS_CD
+                , ROUND(GREATEST(
+                    SIMILARITY(WORD_NM, #{keyword}::TEXT)
+                    , SIMILARITY(UPPER(ENG_ABBR_NM), UPPER(#{keyword}::TEXT))
+                )::NUMERIC, 2) AS SCORE
+            FROM
+                T_STD_WORD
+            WHERE
+                USE_YN = 'Y'
+                AND SRC_SE = 'JAS'
+                AND PROJECT_ID = #{projectId}::INTEGER
+            UNION ALL
+            SELECT
+                'TERM'
+                , TERM_NM
+                , ENG_ABBR_NM
+                , STTS_CD
+                , ROUND(GREATEST(
+                    SIMILARITY(TERM_NM, #{keyword}::TEXT)
+                    , SIMILARITY(UPPER(ENG_ABBR_NM), UPPER(#{keyword}::TEXT))
+                )::NUMERIC, 2)
+            FROM
+                T_STD_TERM
+            WHERE
+                USE_YN = 'Y'
+                AND SRC_SE = 'JAS'
+                AND PROJECT_ID = #{projectId}::INTEGER
+        ) X
+        WHERE
+            X.SCORE >= 0.2
+        ORDER BY
+            X.SCORE DESC, X.STD_NM
+        LIMIT 5
+    </select>
+
+    <select id="getWordById" resultType="BaseMap">
+        /* getWordById */
+        SELECT
+            WORD_ID, WORD_NM, ENG_NM, ENG_ABBR_NM, COALESCE(STTS_CD, 'USE') AS STTS_CD
+        FROM
+            T_STD_WORD
+        WHERE
+            WORD_ID = #{wordId}
+    </select>
+
+    <select id="getWordByAbbr" resultType="BaseMap">
+        /* getWordByAbbr */
+        SELECT
+            WORD_ID, WORD_NM, ENG_NM, ENG_ABBR_NM, COALESCE(STTS_CD, 'USE') AS STTS_CD
+        FROM
+            T_STD_WORD
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND UPPER(ENG_ABBR_NM) = UPPER(#{abbr})
+        LIMIT 1
+    </select>
+
+    <select id="getWordByNm" resultType="BaseMap">
+        /* getWordByNm */
+        SELECT
+            WORD_ID, WORD_NM, ENG_NM, ENG_ABBR_NM, COALESCE(STTS_CD, 'USE') AS STTS_CD
+        FROM
+            T_STD_WORD
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND WORD_NM = #{nm}
+        LIMIT 1
+    </select>
+
+    <sql id="termColumns">
+        T.TERM_ID
+        , T.TERM_NM
+        , T.ENG_ABBR_NM
+        , T.STTS_CD
+        , D.DMN_ABBR
+        , D.DATA_TYPE
+    </sql>
+
+    <select id="getTermByAbbr" resultType="BaseMap">
+        /* getTermByAbbr */
+        SELECT
+            <include refid="termColumns"/>
+        FROM
+            T_STD_TERM T
+            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+        WHERE
+            T.USE_YN = 'Y'
+            AND T.SRC_SE = 'JAS'
+            AND T.PROJECT_ID = #{projectId}::INTEGER
+            AND UPPER(T.ENG_ABBR_NM) = UPPER(#{abbr})
+        LIMIT 1
+    </select>
+
+    <select id="getTermByNm" resultType="BaseMap">
+        /* getTermByNm */
+        SELECT
+            <include refid="termColumns"/>
+        FROM
+            T_STD_TERM T
+            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+        WHERE
+            T.USE_YN = 'Y'
+            AND T.SRC_SE = 'JAS'
+            AND T.PROJECT_ID = #{projectId}::INTEGER
+            AND T.TERM_NM = #{nm}
+        LIMIT 1
+    </select>
+
+    <select id="getTermListByAbbrs" resultType="BaseMap">
+        /* getTermListByAbbrs */
+        SELECT
+            <include refid="termColumns"/>
+        FROM
+            T_STD_TERM T
+            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+        WHERE
+            T.USE_YN = 'Y'
+            AND T.SRC_SE = 'JAS'
+            AND T.PROJECT_ID = #{projectId}::INTEGER
+            AND UPPER(T.ENG_ABBR_NM) IN
+            <foreach collection="abbrs" item="abbr" open="(" separator="," close=")">
+                #{abbr}
+            </foreach>
+    </select>
+
+    <select id="getTermListBySortKeys" resultType="BaseMap">
+        /* getTermListBySortKeys : 같은 단어들로 이루어진 표준용어 (단어 순서 검사, 예: ORD_AMT_TOT ↔ ORD_TOT_AMT) */
+        SELECT
+            *
+        FROM (
+            SELECT
+                T.TERM_NM
+                , UPPER(T.ENG_ABBR_NM) AS ENG_ABBR_NM
+                , (
+                    SELECT STRING_AGG(P, '_' ORDER BY P COLLATE "C")
+                    FROM UNNEST(STRING_TO_ARRAY(UPPER(T.ENG_ABBR_NM), '_')) AS P
+                ) AS SORT_KEY
+            FROM
+                T_STD_TERM T
+            WHERE
+                T.USE_YN = 'Y'
+                AND T.SRC_SE = 'JAS'
+                AND T.PROJECT_ID = #{projectId}::INTEGER
+        ) X
+        WHERE
+            X.SORT_KEY IN
+            <foreach collection="keys" item="key" open="(" separator="," close=")">
+                #{key}
+            </foreach>
+    </select>
+
+    <select id="getSimilarTerm" resultType="BaseMap">
+        /* getSimilarTerm : 이름 또는 약어가 가장 비슷한 표준용어 1건 */
+        SELECT
+            *
+        FROM (
+            SELECT
+                TERM_NM AS STD_NM
+                , ENG_ABBR_NM
+                , ROUND(GREATEST(
+                    SIMILARITY(TERM_NM, #{nm}::TEXT)
+                    , SIMILARITY(UPPER(ENG_ABBR_NM), UPPER(#{abbr}::TEXT))
+                )::NUMERIC, 2) AS SCORE
+            FROM
+                T_STD_TERM
+            WHERE
+                USE_YN = 'Y'
+                AND SRC_SE = 'JAS'
+                AND PROJECT_ID = #{projectId}::INTEGER
+                AND UPPER(ENG_ABBR_NM) != UPPER(#{abbr}::TEXT)
+                AND TERM_NM != #{nm}::TEXT
+        ) X
+        WHERE
+            X.SCORE >= #{minScore}::NUMERIC
+        ORDER BY
+            X.SCORE DESC
+        LIMIT 1
+    </select>
+
+    <select id="getSimilarWord" resultType="BaseMap">
+        /* getSimilarWord : 이름 또는 약어가 가장 비슷한 표준단어 1건 */
+        SELECT
+            *
+        FROM (
+            SELECT
+                WORD_NM AS STD_NM
+                , ENG_ABBR_NM
+                , ROUND(GREATEST(
+                    SIMILARITY(WORD_NM, #{nm}::TEXT)
+                    , SIMILARITY(UPPER(ENG_ABBR_NM), UPPER(#{abbr}::TEXT))
+                )::NUMERIC, 2) AS SCORE
+            FROM
+                T_STD_WORD
+            WHERE
+                USE_YN = 'Y'
+                AND SRC_SE = 'JAS'
+                AND PROJECT_ID = #{projectId}::INTEGER
+                AND UPPER(ENG_ABBR_NM) != UPPER(#{abbr}::TEXT)
+                AND WORD_NM != #{nm}::TEXT
+        ) X
+        WHERE
+            X.SCORE >= #{minScore}::NUMERIC
+        ORDER BY
+            X.SCORE DESC
+        LIMIT 1
+    </select>
+
+    <select id="getWordListInName" resultType="BaseMap">
+        /* getWordListInName : 한글명 안에 포함된 표준단어 (긴 단어 우선) */
+        SELECT
+            WORD_ID, WORD_NM, ENG_NM, ENG_ABBR_NM
+        FROM
+            T_STD_WORD
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND COALESCE(STTS_CD, 'USE') != 'DEPRECATED'
+            AND POSITION(WORD_NM IN #{koNm}::TEXT) > 0
+        ORDER BY
+            LENGTH(WORD_NM) DESC
+    </select>
+
+    <select id="getActiveWordList" resultType="BaseMap">
+        /* getActiveWordList */
+        SELECT
+            W.WORD_ID
+            , W.WORD_NM
+            , UPPER(W.ENG_ABBR_NM) AS ENG_ABBR_NM
+            , COALESCE(W.STTS_CD, 'USE') AS STTS_CD
+            , R.ENG_ABBR_NM AS REF_ABBR
+        FROM
+            T_STD_WORD W
+            LEFT JOIN T_STD_WORD R ON R.WORD_ID = W.RPLC_WORD_ID
+        WHERE
+            W.USE_YN = 'Y'
+            AND W.SRC_SE = 'JAS'
+            AND W.PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+    <select id="getDomainByAbbr" resultType="BaseMap">
+        /* getDomainByAbbr */
+        SELECT
+            DMN_ID, DMN_NM, DMN_ABBR, DATA_TYPE, DMN_DC
+        FROM
+            T_STD_DOMAIN
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND UPPER(DMN_ABBR) = UPPER(#{abbr})
+        LIMIT 1
+    </select>
+
+    <select id="getDomainBySuffix" resultType="BaseMap">
+        /* getDomainBySuffix : 한글명이 도메인명으로 끝나는 도메인 */
+        SELECT
+            DMN_ID, DMN_NM, DMN_ABBR, DATA_TYPE, DMN_DC
+        FROM
+            T_STD_DOMAIN
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND #{koNm}::TEXT LIKE '%' || DMN_NM
+        ORDER BY
+            LENGTH(DMN_NM) DESC
+        LIMIT 1
+    </select>
+
+    <select id="getDomainList" resultType="BaseMap">
+        /* getDomainList */
+        SELECT
+            DMN_ID, DMN_NM, UPPER(DMN_ABBR) AS DMN_ABBR, DATA_TYPE
+        FROM
+            T_STD_DOMAIN
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+
+    <!-- ═══════════════ 표준 등록 (승인) ═══════════════ -->
+
+    <select id="getNextWordId" resultType="string">
+        SELECT 'W' || LPAD((COALESCE(MAX(SUBSTRING(WORD_ID FROM 2)::INTEGER), 0) + 1)::TEXT, 4, '0')
+        FROM T_STD_WORD
+        WHERE WORD_ID ~ '^W[0-9]+$'
+    </select>
+
+    <select id="getNextTermId" resultType="string">
+        SELECT 'T' || LPAD((COALESCE(MAX(SUBSTRING(TERM_ID FROM 2)::INTEGER), 0) + 1)::TEXT, 4, '0')
+        FROM T_STD_TERM
+        WHERE TERM_ID ~ '^T[0-9]+$'
+    </select>
+
+    <select id="getNextDomainId" resultType="string">
+        SELECT 'D' || LPAD((COALESCE(MAX(SUBSTRING(DMN_ID FROM 2)::INTEGER), 0) + 1)::TEXT, 4, '0')
+        FROM T_STD_DOMAIN
+        WHERE DMN_ID ~ '^D[0-9]+$'
+    </select>
+
+    <insert id="insertWord">
+        /* insertWord */
+        INSERT INTO T_STD_WORD (
+            WORD_ID
+            , WORD_NM
+            , ENG_NM
+            , ENG_ABBR_NM
+            , WORD_DC
+            , WORD_SE
+            , STTS_CD
+            , USE_YN
+            , PROJECT_ID
+            , CREATR_ID
+        ) VALUES (
+            #{wordId}
+            , #{wordNm}
+            , #{engNm}
+            , #{engAbbrNm}
+            , #{wordDc}
+            , '명사'
+            , 'USE'
+            , 'Y'
+            , #{projectId}::INTEGER
+            , #{loginUserId}
+        )
+    </insert>
+
+    <insert id="insertTerm">
+        /* insertTerm */
+        INSERT INTO T_STD_TERM (
+            TERM_ID
+            , TERM_NM
+            , ENG_ABBR_NM
+            , DMN_ID
+            , TERM_DC
+            , PROJECT_ID
+            , CREATR_ID
+        ) VALUES (
+            #{termId}
+            , #{termNm}
+            , #{engAbbrNm}
+            , (SELECT DMN_ID FROM T_STD_DOMAIN WHERE SRC_SE = 'JAS' AND PROJECT_ID = #{projectId}::INTEGER AND UPPER(DMN_ABBR) = UPPER(#{dmnAbbr}) LIMIT 1)
+            , #{termDc}
+            , #{projectId}::INTEGER
+            , #{loginUserId}
+        )
+    </insert>
+
+    <insert id="insertDomain">
+        /* insertDomain */
+        INSERT INTO T_STD_DOMAIN (
+            DMN_ID
+            , DMN_NM
+            , DMN_ABBR
+            , DATA_TYPE
+            , DMN_DC
+            , PROJECT_ID
+            , CREATR_ID
+        ) VALUES (
+            #{dmnId}
+            , #{dmnNm}
+            , #{dmnAbbr}
+            , #{dataType}
+            , #{dmnDc}
+            , #{projectId}::INTEGER
+            , #{loginUserId}
+        )
+    </insert>
+
+    <insert id="insertSynonym">
+        /* insertSynonym */
+        INSERT INTO T_STD_SYNONYM (
+            STD_SE
+            , STD_ID
+            , SYN_NM
+            , SYN_ABBR
+            , PROJECT_ID
+            , CREATR_ID
+        ) VALUES (
+            #{stdSe}
+            , #{stdId}
+            , #{synNm}
+            , #{synAbbr}
+            , #{projectId}::INTEGER
+            , #{loginUserId}
+        )
+    </insert>
+
+
+    <!-- ═══════════════ 신청 ═══════════════ -->
+
+    <select id="getNextReqNo" resultType="string">
+        SELECT 'REQ-' || TO_CHAR(NOW(), 'YYYY') || '-' || LPAD(NEXTVAL('SEQ_STD_REQ_NO')::TEXT, 4, '0')
+    </select>
+
+    <insert id="insertReq" useGeneratedKeys="true" keyProperty="req_sn" keyColumn="req_sn">
+        /* insertReq */
+        INSERT INTO T_STD_REQ (
+            CHANNEL_ID
+            , REQ_USER_ID
+            , REQ_CN
+            , PROJECT_ID
+        ) VALUES (
+            #{channelId}
+            , #{reqUserId}
+            , #{reqCn}
+            , #{projectId}::INTEGER
+        )
+    </insert>
+
+    <insert id="insertReqItem">
+        /* insertReqItem */
+        INSERT INTO T_STD_REQ_ITEM (
+            REQ_SN
+            , ITEM_SN
+            , ITEM_SE
+            , KO_NM
+            , ENG_NM
+            , ENG_ABBR_NM
+            , DMN_ABBR
+            , DATA_TYPE
+            , ITEM_DC
+            , NEW_YN
+            , LLM_YN
+            , BASED_ON
+            , SIM_NM
+            , SIM_ABBR
+            , SIM_SCORE
+            , NOTE
+        ) VALUES (
+            #{reqSn}::BIGINT
+            , #{itemSn}::INTEGER
+            , #{itemSe}
+            , #{koNm}
+            , #{engNm}
+            , #{engAbbrNm}
+            , #{dmnAbbr}
+            , #{dataType}
+            , #{itemDc}
+            , #{newYn}
+            , #{llmYn}
+            , #{basedOn}
+            , #{simNm}
+            , #{simAbbr}
+            , #{simScore}::NUMERIC
+            , #{note}
+        )
+    </insert>
+
+    <sql id="reqColumns">
+        R.REQ_SN
+        , R.REQ_NO
+        , R.CHANNEL_ID
+        , C.CHANNEL_NM
+        , R.PROJECT_ID
+        , P.PROJECT_NM
+        , R.REQ_USER_ID
+        , COALESCE(U.USER_NM, R.REQ_USER_ID) AS REQ_USER_NM
+        , R.REQ_CN
+        , R.STTS_CD
+        , R.EDIT_YN
+        , R.DRAFT_MSG_ID
+        , R.DONE_MSG_ID
+        , R.APRV_MSG_ID
+        , R.APRVR_ID
+        , COALESCE(A.USER_NM, R.APRVR_ID) AS APRVR_NM
+        , R.RJCT_RSN
+        , R.REMIND_CNT
+        , TO_CHAR(R.SUBMIT_DT, 'YYYY-MM-DD HH24:MI') AS SUBMIT_DT
+        , TO_CHAR(R.PRCS_DT, 'MM-DD HH24:MI') AS PRCS_DT
+        , TO_CHAR(R.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+    </sql>
+
+    <select id="getReq" resultType="BaseMap">
+        /* getReq */
+        SELECT
+            <include refid="reqColumns"/>
+        FROM
+            T_STD_REQ R
+            LEFT JOIN T_CHAT_CHANNEL C ON C.CHANNEL_ID = R.CHANNEL_ID
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = R.PROJECT_ID
+            LEFT JOIN T_USER U ON U.USER_ID = R.REQ_USER_ID
+            LEFT JOIN T_USER A ON A.USER_ID = R.APRVR_ID
+        WHERE
+            R.REQ_SN = #{reqSn}::BIGINT
+    </select>
+
+    <select id="getReqByNo" resultType="BaseMap">
+        /* getReqByNo */
+        SELECT
+            <include refid="reqColumns"/>
+        FROM
+            T_STD_REQ R
+            LEFT JOIN T_CHAT_CHANNEL C ON C.CHANNEL_ID = R.CHANNEL_ID
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = R.PROJECT_ID
+            LEFT JOIN T_USER U ON U.USER_ID = R.REQ_USER_ID
+            LEFT JOIN T_USER A ON A.USER_ID = R.APRVR_ID
+        WHERE
+            UPPER(R.REQ_NO) = UPPER(#{reqNo})
+    </select>
+
+    <select id="getReqItemList" resultType="BaseMap">
+        /* getReqItemList */
+        SELECT
+            REQ_SN
+            , ITEM_SN
+            , ITEM_SE
+            , KO_NM
+            , ENG_NM
+            , ENG_ABBR_NM
+            , DMN_ABBR
+            , DATA_TYPE
+            , ITEM_DC
+            , NEW_YN
+            , LLM_YN
+            , BASED_ON
+            , SIM_NM
+            , SIM_ABBR
+            , SIM_SCORE
+            , NOTE
+            , STTS_CD
+            , STD_ID
+        FROM
+            T_STD_REQ_ITEM
+        WHERE
+            REQ_SN = #{reqSn}::BIGINT
+        ORDER BY
+            ITEM_SN
+    </select>
+
+    <update id="updateReq">
+        /* updateReq */
+        UPDATE
+            T_STD_REQ
+        SET
+            MDFCN_DT = NOW()
+            <if test="reqNo != null">, REQ_NO = #{reqNo}</if>
+            <if test="sttsCd != null">, STTS_CD = #{sttsCd}</if>
+            <if test="editYn != null">, EDIT_YN = #{editYn}</if>
+            <if test="draftMsgId != null">, DRAFT_MSG_ID = #{draftMsgId}::BIGINT</if>
+            <if test="doneMsgId != null">, DONE_MSG_ID = #{doneMsgId}::BIGINT</if>
+            <if test="aprvMsgId != null">, APRV_MSG_ID = #{aprvMsgId}::BIGINT</if>
+            <if test="aprvrId != null">, APRVR_ID = #{aprvrId}</if>
+            <if test="rjctRsn != null">, RJCT_RSN = #{rjctRsn}</if>
+            <if test="remindCnt != null">, REMIND_CNT = #{remindCnt}::INTEGER</if>
+            <if test="submitYn != null">, SUBMIT_DT = NOW()</if>
+            <if test="prcsYn != null">, PRCS_DT = NOW()</if>
+        WHERE
+            REQ_SN = #{reqSn}::BIGINT
+    </update>
+
+    <update id="updateReqItem">
+        /* updateReqItem : 초안 수정 */
+        UPDATE
+            T_STD_REQ_ITEM
+        SET
+            KO_NM = #{koNm}
+            , ENG_NM = #{engNm}
+            , ENG_ABBR_NM = #{engAbbrNm}
+            , DMN_ABBR = #{dmnAbbr}
+            , DATA_TYPE = #{dataType}
+            , ITEM_DC = #{itemDc}
+            , NOTE = NULL
+        WHERE
+            REQ_SN = #{reqSn}::BIGINT
+            AND ITEM_SN = #{itemSn}::INTEGER
+    </update>
+
+    <update id="updateReqItemResult">
+        /* updateReqItemResult : 승인 · 반려 결과 */
+        UPDATE
+            T_STD_REQ_ITEM
+        SET
+            STTS_CD = #{sttsCd}
+            , STD_ID = #{stdId}
+        WHERE
+            REQ_SN = #{reqSn}::BIGINT
+            AND ITEM_SN = #{itemSn}::INTEGER
+    </update>
+
+    <select id="getRemindTargetList" resultType="BaseMap">
+        /* getRemindTargetList : 승인 대기 3일 · 7일 경과 */
+        SELECT
+            R.REQ_SN
+            , R.REQ_NO
+            , R.PROJECT_ID
+            , COALESCE(U.USER_NM, R.REQ_USER_ID) AS REQ_USER_NM
+            , R.APRV_MSG_ID
+            , R.REMIND_CNT
+            , TO_CHAR(R.SUBMIT_DT, 'YYYY-MM-DD HH24:MI') AS SUBMIT_DT
+            , DATE_PART('day', NOW() - R.SUBMIT_DT)::INTEGER AS WAIT_DAYS
+        FROM
+            T_STD_REQ R
+            LEFT JOIN T_USER U ON U.USER_ID = R.REQ_USER_ID
+        WHERE
+            R.STTS_CD = 'WAIT'
+            AND (
+                <![CDATA[ (R.REMIND_CNT = 0 AND R.SUBMIT_DT <= NOW() - INTERVAL '3 days') ]]>
+                <![CDATA[ OR (R.REMIND_CNT = 1 AND R.SUBMIT_DT <= NOW() - INTERVAL '7 days') ]]>
+            )
+        ORDER BY R.REQ_SN
+    </select>
+
+
+    <!-- ═══════════════ AI 추천 캐시 · 로그 ═══════════════ -->
+
+    <select id="getRcmdCache" resultType="string">
+        /* getRcmdCache : 24시간 유효 */
+        SELECT
+            RCMD_JSON
+        FROM
+            T_RCMD_CACHE
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND KO_NM = #{koNm}
+            AND CRT_DT > NOW() - INTERVAL '24 hours'
+    </select>
+
+    <!-- 캐시 저장 = 삭제 후 등록. 키가 KO_NM(1단계) · (PROJECT_ID, KO_NM)(2단계) 어느 쪽이어도 동작하도록 ON CONFLICT 를 쓰지 않는다 -->
+    <delete id="deleteRcmdCache">
+        /* deleteRcmdCache : 같은 프로젝트 · 한글명, 프로젝트 없는 옛 캐시, 만료 캐시 */
+        DELETE FROM T_RCMD_CACHE
+        WHERE
+            KO_NM = #{koNm}
+            AND (
+                PROJECT_ID = #{projectId}::INTEGER
+                OR PROJECT_ID IS NULL
+                OR <![CDATA[ CRT_DT <= NOW() - INTERVAL '24 hours' ]]>
+            )
+    </delete>
+
+    <insert id="insertRcmdCache">
+        /* insertRcmdCache */
+        INSERT INTO T_RCMD_CACHE (PROJECT_ID, KO_NM, RCMD_JSON, CRT_DT)
+        VALUES (#{projectId}::INTEGER, #{koNm}, #{rcmdJson}, NOW())
+    </insert>
+
+    <insert id="insertRcmdLog">
+        /* insertRcmdLog */
+        INSERT INTO T_RCMD_LOG (
+            PROJECT_ID
+            , KO_NM
+            , REQ_USER_ID
+            , CACHE_YN
+            , STTS
+            , FAIL_RSN
+            , ELAPSED_MS
+            , META_JSON
+        ) VALUES (
+            #{projectId}::INTEGER
+            , #{koNm}
+            , #{reqUserId}
+            , #{cacheYn}
+            , #{stts}
+            , #{failRsn}
+            , #{elapsedMs}::INTEGER
+            , #{metaJson}
+        )
+    </insert>
+
+</mapper>

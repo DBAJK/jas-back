@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.secure.dao.SecureDao">
+
+    <!--
+        시큐어코딩 점검 (sql/03_secure.sql)
+        점검 · 탐지 · 오탐은 선택한 프로젝트(projectId) 기준
+    -->
+
+    <!-- ═══════════════ 룰 ═══════════════ -->
+
+    <select id="getRuleList" resultType="BaseMap">
+        /* getRuleList */
+        SELECT
+            RULE_ID, RULE_NM, CTGRY_NM, PATTERN, FILE_EXTS, ACTION_SE, MASK_YN, RULE_DC, GUIDE, SORT_ORD, USE_YN
+        FROM
+            T_SEC_RULE
+        <where>
+            <if test="useYn != null and useYn != ''">USE_YN = #{useYn}</if>
+        </where>
+        ORDER BY
+            SORT_ORD, RULE_ID
+    </select>
+
+    <update id="updateRuleUse">
+        /* updateRuleUse */
+        UPDATE T_SEC_RULE
+        SET USE_YN = #{useYn}, MDFCN_DT = NOW(), MDFR_ID = #{loginUserId}
+        WHERE RULE_ID = #{ruleId}
+    </update>
+
+    <!-- ═══════════════ 점검 ═══════════════ -->
+
+    <insert id="insertScan">
+        <selectKey keyProperty="scanSn" resultType="long" order="BEFORE">
+            SELECT NEXTVAL('SEQ_SEC_SCAN')
+        </selectKey>
+        /* insertScan */
+        INSERT INTO T_SEC_SCAN (SCAN_SN, PROJECT_ID, SCAN_NM, FILE_NM, FILE_EXTS, STTS_CD, CREATR_ID)
+        VALUES (#{scanSn}, #{projectId}::INTEGER, #{scanNm}, #{fileNm}, #{fileExts}, 'WAIT', #{loginUserId})
+    </insert>
+
+    <update id="updateScanStatus">
+        /* updateScanStatus */
+        UPDATE T_SEC_SCAN
+        SET
+            STTS_CD = #{sttsCd}
+            <if test="fileCnt != null">, FILE_CNT = #{fileCnt}::INTEGER</if>
+            <if test="failRsn != null">, FAIL_RSN = #{failRsn}</if>
+            <if test="sttsCd == 'DONE' or sttsCd == 'FAIL'">, END_DT = NOW()</if>
+        WHERE
+            SCAN_SN = #{scanSn}::BIGINT
+    </update>
+
+    <!-- 탐지 · 오탐 건수는 탐지 테이블에서 다시 센다 (오탐 처리 후에도 호출) -->
+    <update id="updateScanCount">
+        /* updateScanCount */
+        UPDATE T_SEC_SCAN S
+        SET
+            FINDING_CNT = C.FINDING_CNT
+            , FIX_CNT = C.FIX_CNT
+            , REVIEW_CNT = C.REVIEW_CNT
+            , FP_CNT = C.FP_CNT
+        FROM (
+            SELECT
+                COUNT(*) FILTER (WHERE FP_YN = 'N') AS FINDING_CNT
+                , COUNT(*) FILTER (WHERE FP_YN = 'N' AND ACTION_SE = 'FIX') AS FIX_CNT
+                , COUNT(*) FILTER (WHERE FP_YN = 'N' AND ACTION_SE = 'REVIEW') AS REVIEW_CNT
+                , COUNT(*) FILTER (WHERE FP_YN = 'Y') AS FP_CNT
+            FROM T_SEC_FINDING
+            WHERE SCAN_SN = #{scanSn}::BIGINT
+        ) C
+        WHERE
+            S.SCAN_SN = #{scanSn}::BIGINT
+    </update>
+
+    <!-- 서버가 점검 도중 내려가면 진행 중이던 점검을 실패로 정리한다 -->
+    <update id="failUnfinishedScans">
+        /* failUnfinishedScans */
+        UPDATE T_SEC_SCAN
+        SET STTS_CD = 'FAIL', FAIL_RSN = '서버가 다시 시작되어 점검이 중단되었습니다. 다시 점검해 주세요.', END_DT = NOW()
+        WHERE STTS_CD IN ('WAIT', 'RUNNING')
+    </update>
+
+    <select id="getScanList" resultType="BaseMap">
+        /* getScanList : 최근 점검 결과 */
+        SELECT
+            S.SCAN_SN, S.PROJECT_ID, P.PROJECT_NM, S.SCAN_NM, S.FILE_NM, S.FILE_EXTS, S.STTS_CD
+            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_RSN
+            , TO_CHAR(S.CRT_DT, 'YYYY-MM-DD HH24:MI:SS') AS CRT_DT
+            , TO_CHAR(S.END_DT, 'YYYY-MM-DD HH24:MI:SS') AS END_DT
+            , COALESCE(U.USER_NM, S.CREATR_ID) AS CREATR_NM
+        FROM
+            T_SEC_SCAN S
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = S.PROJECT_ID
+            LEFT JOIN T_USER U ON U.USER_ID = S.CREATR_ID
+        WHERE
+            S.PROJECT_ID = #{projectId}::INTEGER
+        ORDER BY
+            S.SCAN_SN DESC
+        LIMIT 200
+    </select>
+
+    <select id="getScan" resultType="BaseMap">
+        /* getScan */
+        SELECT
+            S.SCAN_SN, S.PROJECT_ID, P.PROJECT_NM, S.SCAN_NM, S.FILE_NM, S.FILE_EXTS, S.STTS_CD
+            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_RSN
+            , TO_CHAR(S.CRT_DT, 'YYYY-MM-DD HH24:MI:SS') AS CRT_DT
+            , TO_CHAR(S.END_DT, 'YYYY-MM-DD HH24:MI:SS') AS END_DT
+        FROM
+            T_SEC_SCAN S
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = S.PROJECT_ID
+        WHERE
+            S.SCAN_SN = #{scanSn}::BIGINT
+    </select>
+
+    <delete id="deleteScan">
+        /* deleteScan : 탐지는 ON DELETE CASCADE */
+        DELETE FROM T_SEC_SCAN WHERE SCAN_SN = #{scanSn}::BIGINT
+    </delete>
+
+    <!-- ═══════════════ 탐지 ═══════════════ -->
+
+    <insert id="insertFindingList">
+        /* insertFindingList : 500건씩 묶어 넣는다 */
+        INSERT INTO T_SEC_FINDING (SCAN_SN, FINDING_SN, RULE_ID, ACTION_SE, FILE_PATH, LINE_NO, LINE_CN, LINE_HASH, FP_YN)
+        VALUES
+        <foreach collection="list" item="f" separator=",">
+            (#{f.scanSn}, #{f.findingSn}, #{f.ruleId}, #{f.actionSe}, #{f.filePath}, #{f.lineNo}, #{f.lineCn}, #{f.lineHash}, #{f.fpYn})
+        </foreach>
+    </insert>
+
+    <select id="getRuleSummary" resultType="BaseMap">
+        /* getRuleSummary : 룰별 탐지 수 */
+        SELECT
+            F.RULE_ID, R.RULE_NM, R.CTGRY_NM, F.ACTION_SE
+            , COUNT(*) FILTER (WHERE F.FP_YN = 'N') AS CNT
+            , COUNT(*) FILTER (WHERE F.FP_YN = 'Y') AS FP_CNT
+        FROM
+            T_SEC_FINDING F
+            LEFT JOIN T_SEC_RULE R ON R.RULE_ID = F.RULE_ID
+        WHERE
+            F.SCAN_SN = #{scanSn}::BIGINT
+        GROUP BY
+            F.RULE_ID, R.RULE_NM, R.CTGRY_NM, F.ACTION_SE, R.SORT_ORD
+        ORDER BY
+            CASE F.ACTION_SE WHEN 'FIX' THEN 1 WHEN 'REVIEW' THEN 2 ELSE 3 END, R.SORT_ORD
+    </select>
+
+    <select id="getFindingList" resultType="BaseMap">
+        /* getFindingList : 결과 보기 (최대 2,000건) */
+        SELECT
+            F.SCAN_SN, F.FINDING_SN, F.RULE_ID, R.RULE_NM, R.CTGRY_NM, R.GUIDE, F.ACTION_SE
+            , F.FILE_PATH, F.LINE_NO, F.LINE_CN, F.FP_YN
+        FROM
+            T_SEC_FINDING F
+            LEFT JOIN T_SEC_RULE R ON R.RULE_ID = F.RULE_ID
+        WHERE
+            F.SCAN_SN = #{scanSn}::BIGINT
+            <if test="actionSe != null and actionSe != ''">AND F.ACTION_SE = #{actionSe} AND F.FP_YN = 'N'</if>
+            <if test="fpYn != null and fpYn != ''">AND F.FP_YN = #{fpYn}</if>
+            <if test="ruleId != null and ruleId != ''">AND F.RULE_ID = #{ruleId}</if>
+            <if test="keyword != null and keyword != ''">AND (F.FILE_PATH ILIKE '%' || #{keyword} || '%' OR F.LINE_CN ILIKE '%' || #{keyword} || '%')</if>
+        ORDER BY
+            CASE F.ACTION_SE WHEN 'FIX' THEN 1 WHEN 'REVIEW' THEN 2 ELSE 3 END, F.FILE_PATH, F.LINE_NO
+        LIMIT 2000
+    </select>
+
+    <select id="getFinding" resultType="BaseMap">
+        /* getFinding */
+        SELECT F.SCAN_SN, F.FINDING_SN, F.RULE_ID, F.FILE_PATH, F.LINE_CN, F.LINE_HASH, F.FP_YN, S.PROJECT_ID
+        FROM T_SEC_FINDING F JOIN T_SEC_SCAN S ON S.SCAN_SN = F.SCAN_SN
+        WHERE F.SCAN_SN = #{scanSn}::BIGINT AND F.FINDING_SN = #{findingSn}::INTEGER
+    </select>
+
+    <!-- 같은 프로젝트 · 룰 · 파일 · 줄 내용인 탐지를 모든 점검에서 함께 오탐 처리 / 해제 -->
+    <update id="updateFindingFp">
+        /* updateFindingFp */
+        UPDATE T_SEC_FINDING F
+        SET FP_YN = #{fpYn}
+        FROM T_SEC_SCAN S
+        WHERE S.SCAN_SN = F.SCAN_SN
+            AND S.PROJECT_ID = #{projectId}::INTEGER
+            AND F.RULE_ID = #{ruleId}
+            AND F.FILE_PATH = #{filePath}
+            AND F.LINE_HASH = #{lineHash}
+    </update>
+
+    <select id="getScanSnListByFp" resultType="long">
+        /* getScanSnListByFp : 오탐 처리로 건수가 바뀌는 점검 */
+        SELECT DISTINCT F.SCAN_SN
+        FROM T_SEC_FINDING F JOIN T_SEC_SCAN S ON S.SCAN_SN = F.SCAN_SN
+        WHERE S.PROJECT_ID = #{projectId}::INTEGER
+            AND F.RULE_ID = #{ruleId}
+            AND F.FILE_PATH = #{filePath}
+            AND F.LINE_HASH = #{lineHash}
+    </select>
+
+    <!-- ═══════════════ 오탐 ═══════════════ -->
+
+    <select id="getFpKeyList" resultType="string">
+        /* getFpKeyList : 점검 중 자동 오탐 처리용 (룰|파일|해시) */
+        SELECT RULE_ID || '|' || FILE_PATH || '|' || LINE_HASH
+        FROM T_SEC_FP
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+    <insert id="insertFp">
+        /* insertFp */
+        INSERT INTO T_SEC_FP (PROJECT_ID, RULE_ID, FILE_PATH, LINE_HASH, LINE_CN, FP_RSN, CREATR_ID)
+        VALUES (#{projectId}::INTEGER, #{ruleId}, #{filePath}, #{lineHash}, #{lineCn}, #{fpRsn}, #{loginUserId})
+        ON CONFLICT (PROJECT_ID, RULE_ID, FILE_PATH, LINE_HASH) DO UPDATE SET FP_RSN = EXCLUDED.FP_RSN
+    </insert>
+
+    <delete id="deleteFp">
+        /* deleteFp */
+        DELETE FROM T_SEC_FP
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND RULE_ID = #{ruleId}
+            AND FILE_PATH = #{filePath}
+            AND LINE_HASH = #{lineHash}
+    </delete>
+
+    <select id="getFpList" resultType="BaseMap">
+        /* getFpList : 오탐 관리 */
+        SELECT
+            F.RULE_ID, R.RULE_NM, R.CTGRY_NM, F.FILE_PATH, F.LINE_HASH, F.LINE_CN, F.FP_RSN
+            , TO_CHAR(F.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+            , COALESCE(U.USER_NM, F.CREATR_ID) AS CREATR_NM
+        FROM
+            T_SEC_FP F
+            LEFT JOIN T_SEC_RULE R ON R.RULE_ID = F.RULE_ID
+            LEFT JOIN T_USER U ON U.USER_ID = F.CREATR_ID
+        WHERE
+            F.PROJECT_ID = #{projectId}::INTEGER
+            <if test="keyword != null and keyword != ''">AND (F.FILE_PATH ILIKE '%' || #{keyword} || '%' OR F.LINE_CN ILIKE '%' || #{keyword} || '%')</if>
+        ORDER BY
+            F.CRT_DT DESC
+        LIMIT 1000
+    </select>
+
+</mapper>

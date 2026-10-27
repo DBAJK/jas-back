@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.std.dao.StdManageDao">
+
+    <!--
+        표준사전 관리 화면의 등록 · 수정 · 삭제 (UID_DST_DIC_001 · 002) 와 유사어 검증 (UID_DST_DIC_003)
+        대상은 선택한 프로젝트(projectId)의 자체 표준(SRC_SE = 'JAS')만. 원천 사전은 고치지 않는다
+    -->
+
+    <sql id="jasWhere">
+        ${alias}.SRC_SE = 'JAS'
+        AND ${alias}.PROJECT_ID = #{projectId}::INTEGER
+    </sql>
+
+    <!-- ═══════════════ 단어 ═══════════════ -->
+
+    <select id="getWord" resultType="BaseMap">
+        /* getWord */
+        SELECT
+            W.WORD_ID, W.WORD_NM, W.ENG_NM, W.ENG_ABBR_NM, W.WORD_SE, W.FRM_WORD_YN, W.WORD_DC
+            , COALESCE(W.STTS_CD, 'USE') AS STTS_CD, W.RPLC_WORD_ID, TO_CHAR(W.RPLC_DT, 'YYYY-MM-DD') AS RPLC_DT
+        FROM
+            T_STD_WORD W
+        WHERE
+            W.WORD_ID = #{wordId}
+            AND W.USE_YN = 'Y'
+            AND <include refid="jasWhere"><property name="alias" value="W"/></include>
+    </select>
+
+    <select id="getWordDuplicate" resultType="BaseMap">
+        /* getWordDuplicate : 같은 프로젝트에서 약어 또는 명칭이 같은 단어 (자기 자신 제외) */
+        SELECT
+            W.WORD_ID, W.WORD_NM, W.ENG_ABBR_NM
+            , UPPER(W.ENG_ABBR_NM) = UPPER(#{engAbbrNm}) AS ABBR_DUP_YN
+        FROM
+            T_STD_WORD W
+        WHERE
+            <include refid="jasWhere"><property name="alias" value="W"/></include>
+            AND (UPPER(W.ENG_ABBR_NM) = UPPER(#{engAbbrNm}) OR W.WORD_NM = #{wordNm})
+            <if test="wordId != null and wordId != ''">
+                AND W.WORD_ID != #{wordId}
+            </if>
+        ORDER BY ABBR_DUP_YN DESC
+        LIMIT 1
+    </select>
+
+    <insert id="insertWord">
+        /* insertWord : 관리 화면 · 엑셀 업로드 */
+        INSERT INTO T_STD_WORD (
+            WORD_ID, SRC_SE, PROJECT_ID, WORD_NM, ENG_NM, ENG_ABBR_NM, WORD_SE, FRM_WORD_YN, WORD_DC
+            , STTS_CD, RPLC_WORD_ID, RPLC_DT, USE_YN, CREATR_ID
+        ) VALUES (
+            #{wordId}, 'JAS', #{projectId}::INTEGER, #{wordNm}, #{engNm}, #{engAbbrNm}, #{wordSe}, #{frmWordYn}, #{wordDc}
+            , #{sttsCd}, #{rplcWordId}, #{rplcDt}::DATE, 'Y', #{loginUserId}
+        )
+    </insert>
+
+    <update id="updateWord">
+        /* updateWord */
+        UPDATE T_STD_WORD W
+        SET
+            WORD_NM = #{wordNm}
+            , ENG_NM = #{engNm}
+            , ENG_ABBR_NM = #{engAbbrNm}
+            , WORD_SE = #{wordSe}
+            , FRM_WORD_YN = #{frmWordYn}
+            , WORD_DC = #{wordDc}
+            , STTS_CD = #{sttsCd}
+            , RPLC_WORD_ID = #{rplcWordId}
+            , RPLC_DT = #{rplcDt}::DATE
+            , MDFCN_DT = NOW()
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            W.WORD_ID = #{wordId}
+            AND <include refid="jasWhere"><property name="alias" value="W"/></include>
+    </update>
+
+    <delete id="deleteWord">
+        /* deleteWord : 이 단어를 대체 단어로 가리키던 행은 대체 단어를 비운다 */
+        WITH R AS (
+            UPDATE T_STD_WORD SET RPLC_WORD_ID = NULL WHERE RPLC_WORD_ID = #{wordId}
+        ), S AS (
+            DELETE FROM T_STD_SYNONYM WHERE STD_SE = 'WORD' AND STD_ID = #{wordId}
+        )
+        DELETE FROM T_STD_WORD W
+        WHERE
+            W.WORD_ID = #{wordId}
+            AND <include refid="jasWhere"><property name="alias" value="W"/></include>
+    </delete>
+
+    <!-- ═══════════════ 용어 ═══════════════ -->
+
+    <select id="getTerm" resultType="BaseMap">
+        /* getTerm */
+        SELECT
+            T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM, T.DMN_ID, T.TERM_DC, T.CMPS_WORD_NM
+            , T.PRVC_YN, T.ENCPT_YN, COALESCE(T.STTS_CD, 'USE') AS STTS_CD
+        FROM
+            T_STD_TERM T
+        WHERE
+            T.TERM_ID = #{termId}
+            AND T.USE_YN = 'Y'
+            AND <include refid="jasWhere"><property name="alias" value="T"/></include>
+    </select>
+
+    <select id="getTermDuplicate" resultType="BaseMap">
+        /* getTermDuplicate : 같은 프로젝트에서 약어 또는 명칭이 같은 용어 (자기 자신 제외) */
+        SELECT
+            T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM
+            , UPPER(T.ENG_ABBR_NM) = UPPER(#{engAbbrNm}) AS ABBR_DUP_YN
+        FROM
+            T_STD_TERM T
+        WHERE
+            <include refid="jasWhere"><property name="alias" value="T"/></include>
+            AND (UPPER(T.ENG_ABBR_NM) = UPPER(#{engAbbrNm}) OR T.TERM_NM = #{termNm})
+            <if test="termId != null and termId != ''">
+                AND T.TERM_ID != #{termId}
+            </if>
+        ORDER BY ABBR_DUP_YN DESC
+        LIMIT 1
+    </select>
+
+    <select id="getWordListByAbbrs" resultType="BaseMap">
+        /* getWordListByAbbrs : 용어 약어를 이루는 단어 (구성 단어 확인) */
+        SELECT
+            W.WORD_ID, W.WORD_NM, UPPER(W.ENG_ABBR_NM) AS ENG_ABBR_NM, COALESCE(W.STTS_CD, 'USE') AS STTS_CD
+        FROM
+            T_STD_WORD W
+        WHERE
+            W.USE_YN = 'Y'
+            AND <include refid="jasWhere"><property name="alias" value="W"/></include>
+            AND UPPER(W.ENG_ABBR_NM) IN
+            <foreach collection="abbrs" item="abbr" open="(" separator="," close=")">
+                #{abbr}
+            </foreach>
+    </select>
+
+    <select id="getDomain" resultType="BaseMap">
+        /* getDomain : 프로젝트의 자체 도메인 (ID 또는 약어) */
+        SELECT
+            D.DMN_ID, D.DMN_NM, UPPER(D.DMN_ABBR) AS DMN_ABBR, D.DATA_TYPE, D.DATA_LEN, D.DATA_SCALE
+        FROM
+            T_STD_DOMAIN D
+        WHERE
+            D.USE_YN = 'Y'
+            AND <include refid="jasWhere"><property name="alias" value="D"/></include>
+            <choose>
+                <when test="dmnId != null and dmnId != ''">AND D.DMN_ID = #{dmnId}</when>
+                <otherwise>AND UPPER(D.DMN_ABBR) = UPPER(#{dmnAbbr})</otherwise>
+            </choose>
+        LIMIT 1
+    </select>
+
+    <insert id="insertTerm">
+        /* insertTerm : 관리 화면 · 엑셀 업로드 */
+        INSERT INTO T_STD_TERM (
+            TERM_ID, SRC_SE, PROJECT_ID, TERM_NM, ENG_ABBR_NM, DMN_ID, TERM_DC, CMPS_WORD_NM
+            , PRVC_YN, ENCPT_YN, STTS_CD, USE_YN, CREATR_ID
+        ) VALUES (
+            #{termId}, 'JAS', #{projectId}::INTEGER, #{termNm}, #{engAbbrNm}, #{dmnId}, #{termDc}, #{cmpsWordNm}
+            , #{prvcYn}, #{encptYn}, #{sttsCd}, 'Y', #{loginUserId}
+        )
+    </insert>
+
+    <update id="updateTerm">
+        /* updateTerm */
+        UPDATE T_STD_TERM T
+        SET
+            TERM_NM = #{termNm}
+            , ENG_ABBR_NM = #{engAbbrNm}
+            , DMN_ID = #{dmnId}
+            , TERM_DC = #{termDc}
+            , CMPS_WORD_NM = #{cmpsWordNm}
+            , PRVC_YN = #{prvcYn}
+            , ENCPT_YN = #{encptYn}
+            , STTS_CD = #{sttsCd}
+            , MDFCN_DT = NOW()
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            T.TERM_ID = #{termId}
+            AND <include refid="jasWhere"><property name="alias" value="T"/></include>
+    </update>
+
+    <delete id="deleteTerm">
+        /* deleteTerm */
+        WITH S AS (
+            DELETE FROM T_STD_SYNONYM WHERE STD_SE = 'TERM' AND STD_ID = #{termId}
+        )
+        DELETE FROM T_STD_TERM T
+        WHERE
+            T.TERM_ID = #{termId}
+            AND <include refid="jasWhere"><property name="alias" value="T"/></include>
+    </delete>
+
+    <!-- ═══════════════ 유사어 검증 (UID_DST_DIC_003) ═══════════════ -->
+
+    <!--
+        이름이 pg_trgm 기준으로 비슷하거나(%) 약어가 같거나 비슷한 쌍. 쌍은 A.ID < B.ID 한 방향만
+        이미 동의어로 등록했거나(T_STD_SYNONYM) 반려한(T_STD_SIMILAR_RJCT) 쌍은 뺀다
+    -->
+    <select id="getSimilarPairList" resultType="BaseMap">
+        /* getSimilarPairList */
+        SELECT
+            *
+        FROM (
+            <choose>
+                <when test="stdSe == 'TERM'">
+                    SELECT
+                        A.TERM_ID AS ID_A, A.TERM_NM AS NM_A, A.ENG_ABBR_NM AS ABBR_A, COALESCE(A.STTS_CD, 'USE') AS STTS_A
+                        , B.TERM_ID AS ID_B, B.TERM_NM AS NM_B, B.ENG_ABBR_NM AS ABBR_B, COALESCE(B.STTS_CD, 'USE') AS STTS_B
+                        , ROUND(SIMILARITY(A.TERM_NM, B.TERM_NM)::NUMERIC, 2) AS NM_SCORE
+                        , ROUND(SIMILARITY(UPPER(A.ENG_ABBR_NM), UPPER(B.ENG_ABBR_NM))::NUMERIC, 2) AS ABBR_SCORE
+                    FROM
+                        T_STD_TERM A
+                        JOIN T_STD_TERM B
+                            ON B.TERM_ID > A.TERM_ID
+                            AND B.USE_YN = 'Y'
+                            AND <include refid="jasWhere"><property name="alias" value="B"/></include>
+                            AND (
+                                A.TERM_NM % B.TERM_NM
+                                OR UPPER(A.ENG_ABBR_NM) % UPPER(B.ENG_ABBR_NM)
+                            )
+                    WHERE
+                        A.USE_YN = 'Y'
+                        AND <include refid="jasWhere"><property name="alias" value="A"/></include>
+                </when>
+                <otherwise>
+                    SELECT
+                        A.WORD_ID AS ID_A, A.WORD_NM AS NM_A, A.ENG_ABBR_NM AS ABBR_A, COALESCE(A.STTS_CD, 'USE') AS STTS_A
+                        , B.WORD_ID AS ID_B, B.WORD_NM AS NM_B, B.ENG_ABBR_NM AS ABBR_B, COALESCE(B.STTS_CD, 'USE') AS STTS_B
+                        , ROUND(SIMILARITY(A.WORD_NM, B.WORD_NM)::NUMERIC, 2) AS NM_SCORE
+                        , ROUND(SIMILARITY(UPPER(A.ENG_ABBR_NM), UPPER(B.ENG_ABBR_NM))::NUMERIC, 2) AS ABBR_SCORE
+                    FROM
+                        T_STD_WORD A
+                        JOIN T_STD_WORD B
+                            ON B.WORD_ID > A.WORD_ID
+                            AND B.USE_YN = 'Y'
+                            AND <include refid="jasWhere"><property name="alias" value="B"/></include>
+                            AND (
+                                A.WORD_NM % B.WORD_NM
+                                OR UPPER(A.ENG_ABBR_NM) % UPPER(B.ENG_ABBR_NM)
+                            )
+                    WHERE
+                        A.USE_YN = 'Y'
+                        AND <include refid="jasWhere"><property name="alias" value="A"/></include>
+                </otherwise>
+            </choose>
+        ) X
+        WHERE
+            GREATEST(X.NM_SCORE, X.ABBR_SCORE) >= #{minScore}::NUMERIC
+            AND NOT EXISTS (
+                SELECT 1 FROM T_STD_SIMILAR_RJCT R
+                WHERE R.PROJECT_ID = #{projectId}::INTEGER
+                    AND R.STD_SE = #{stdSe}
+                    AND R.STD_ID_A = X.ID_A
+                    AND R.STD_ID_B = X.ID_B
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM T_STD_SYNONYM S
+                WHERE S.STD_SE = #{stdSe}
+                    AND S.USE_YN = 'Y'
+                    AND ((S.STD_ID = X.ID_A AND S.SYN_NM = X.NM_B) OR (S.STD_ID = X.ID_B AND S.SYN_NM = X.NM_A))
+            )
+            <if test="keyword != null and keyword != ''">
+                AND (X.NM_A LIKE '%' || #{keyword} || '%' OR X.NM_B LIKE '%' || #{keyword} || '%'
+                     OR UPPER(X.ABBR_A) LIKE '%' || UPPER(#{keyword}) || '%' OR UPPER(X.ABBR_B) LIKE '%' || UPPER(#{keyword}) || '%')
+            </if>
+        ORDER BY
+            GREATEST(X.NM_SCORE, X.ABBR_SCORE) DESC, X.NM_A
+        LIMIT 500
+    </select>
+
+    <insert id="insertSimilarReject">
+        /* insertSimilarReject : 별개 단어 · 용어로 확정 */
+        INSERT INTO T_STD_SIMILAR_RJCT (PROJECT_ID, STD_SE, STD_ID_A, STD_ID_B, RJCT_RSN, CREATR_ID)
+        VALUES (#{projectId}::INTEGER, #{stdSe}, #{stdIdA}, #{stdIdB}, #{rjctRsn}, #{loginUserId})
+        ON CONFLICT (PROJECT_ID, STD_SE, STD_ID_A, STD_ID_B) DO NOTHING
+    </insert>
+
+    <delete id="deleteSimilarRejectByStd">
+        /* deleteSimilarRejectByStd : 단어 · 용어를 지우면 그 반려 이력도 지운다 */
+        DELETE FROM T_STD_SIMILAR_RJCT
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND STD_SE = #{stdSe}
+            AND (STD_ID_A = #{stdId} OR STD_ID_B = #{stdId})
+    </delete>
+
+    <insert id="insertSynonym">
+        /* insertSynonym : 유사어 검증에서 동의어 등록 */
+        INSERT INTO T_STD_SYNONYM (STD_SE, STD_ID, SYN_NM, SYN_ABBR, PROJECT_ID, CREATR_ID)
+        VALUES (#{stdSe}, #{stdId}, #{synNm}, #{synAbbr}, #{projectId}::INTEGER, #{loginUserId})
+    </insert>
+
+    <update id="deprecateWord">
+        /* deprecateWord : 동의어로 등록한 단어를 폐기예정으로 (대체 단어 = 기준 단어) */
+        UPDATE T_STD_WORD W
+        SET STTS_CD = 'DEPRECATED', RPLC_WORD_ID = #{rplcId}, RPLC_DT = CURRENT_DATE, MDFCN_DT = NOW(), MDFR_ID = #{loginUserId}
+        WHERE W.WORD_ID = #{stdId}
+            AND <include refid="jasWhere"><property name="alias" value="W"/></include>
+    </update>
+
+    <update id="deprecateTerm">
+        /* deprecateTerm : 동의어로 등록한 용어를 폐기예정으로 */
+        UPDATE T_STD_TERM T
+        SET STTS_CD = 'DEPRECATED', MDFCN_DT = NOW(), MDFR_ID = #{loginUserId}
+        WHERE T.TERM_ID = #{stdId}
+            AND <include refid="jasWhere"><property name="alias" value="T"/></include>
+    </update>
+
+</mapper>
