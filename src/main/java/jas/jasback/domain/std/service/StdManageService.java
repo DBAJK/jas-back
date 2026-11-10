@@ -34,6 +34,7 @@ public class StdManageService {
     private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
     private static final int MAX_UPLOAD_ROWS = 2000;
     private static final int MAX_UPLOAD_ERRORS = 50;
+    private static final int MAX_CODE_VALS = 500;
 
     // 엑셀 양식 열 순서 (* 필수)
     private static final List<String> WORD_COLUMNS = List.of("단어명*", "영문명*", "영문약어*", "형태", "형식단어(Y/N)", "설명");
@@ -461,6 +462,72 @@ public class StdManageService {
     }
 
     /* ═══════════════ 공통 ═══════════════ */
+
+    /* ═══════════════ 코드 관리 탭 : 코드성 용어의 코드값 (sql/05_code_val.sql) ═══════════════ */
+
+    public List<BaseMap> getCodeTermList(Map<?, ?> body, Integer projectId) {
+        return stdManageDao.getCodeTermList(new BaseMap().set("projectId", projectId).set("keyword", str(body.get("keyword"))));
+    }
+
+    public List<BaseMap> getCodeValList(String termId, Integer projectId) {
+        return stdManageDao.getCodeValList(new BaseMap().set("projectId", projectId).set("termId", termId));
+    }
+
+    /** 용어 하나의 코드값 목록을 통째로 바꾼다. 표준관리자만, 하나라도 틀리면 저장하지 않는다 */
+    @Transactional
+    public BaseMap saveCodeVals(Map<?, ?> body, String userId, Integer projectId) {
+        requireManager(userId, projectId);
+        String termId = str(body.get("termId"));
+        BaseMap term = stdManageDao.getCodeTerm(new BaseMap().set("projectId", projectId).set("termId", termId));
+        if (term == null) {
+            throw new IllegalArgumentException("코드값을 관리할 수 있는 용어가 아닙니다. 자체 표준의 코드성 용어(도메인 CD)만 고칠 수 있습니다.");
+        }
+
+        List<?> list = body.get("items") instanceof List<?> l ? l : List.of();
+        if (list.size() > MAX_CODE_VALS) {
+            throw new IllegalArgumentException("코드값은 한 용어에 " + MAX_CODE_VALS + "개까지 등록할 수 있습니다.");
+        }
+        int maxLen = codeMaxLen(term);
+        List<BaseMap> items = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < list.size(); i++) {
+            Map<?, ?> row = list.get(i) instanceof Map<?, ?> m ? m : Map.of();
+            String label = (i + 1) + "행 : ";
+            String codeVl = str(row.get("codeVl"));
+            String codeNm = str(row.get("codeNm"));
+            if (codeVl.isEmpty()) errors.add(label + "코드값을 입력해 주세요.");
+            else if (codeVl.length() > maxLen) errors.add(label + "코드값 '" + codeVl + "' 는 " + maxLen + "자까지 입력할 수 있습니다." + (maxLen < 50 ? " (도메인 길이)" : ""));
+            else if (!seen.add(codeVl.toUpperCase())) errors.add(label + "코드값 '" + codeVl + "' 가 중복됩니다.");
+            if (codeNm.isEmpty()) errors.add(label + "코드명을 입력해 주세요.");
+            else if (codeNm.length() > 200) errors.add(label + "코드명은 200자까지 입력할 수 있습니다.");
+            if (str(row.get("codeDc")).length() > 1000) errors.add(label + "설명은 1000자까지 입력할 수 있습니다.");
+            items.add(new BaseMap()
+                    .set("codeVl", codeVl)
+                    .set("codeNm", codeNm)
+                    .set("codeDc", nullIfBlank(row.get("codeDc")))
+                    .set("sortOrd", i + 1)
+                    .set("useYn", "N".equalsIgnoreCase(str(row.get("useYn"))) ? "N" : "Y"));
+        }
+        throwIfInvalid(errors);
+
+        BaseMap param = new BaseMap().set("projectId", projectId).set("termId", termId).set("loginUserId", userId);
+        stdManageDao.deleteCodeVal(param);
+        if (!items.isEmpty()) {
+            stdManageDao.insertCodeVal(param.set("items", items));
+        }
+        return new BaseMap().set("termId", termId).set("codeCnt", items.size());
+    }
+
+    /** 코드값 최대 길이 : 도메인 길이가 있으면 그 길이 (50 이하), 없으면 50 */
+    private static int codeMaxLen(BaseMap term) {
+        try {
+            int len = Integer.parseInt(str(term.get("dataLen")));
+            return len > 0 ? Math.min(len, 50) : 50;
+        } catch (NumberFormatException e) {
+            return 50;
+        }
+    }
 
     static String requireStdSe(String stdSe) {
         if (!"WORD".equals(stdSe) && !"TERM".equals(stdSe)) {

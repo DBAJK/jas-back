@@ -323,6 +323,29 @@
             LENGTH(WORD_NM) DESC
     </select>
 
+    <select id="getCommonWordListInName" resultType="BaseMap">
+        /* getCommonWordListInName : 한글명 안에 포함된 공통 표준 단어 (긴 단어 우선)
+           같은 단어명은 적용 우선순위(기후부 → 환경공단 → 행정안전부 → 2차)가 가장 높은 출처의 한 건만. 폐기예정 · 폐기 제외 */
+        SELECT
+            WORD_ID, WORD_NM, ENG_NM, ENG_ABBR_NM, WORD_DC, SRC_SE
+        FROM (
+            SELECT DISTINCT ON (WORD_NM)
+                WORD_ID, WORD_NM, ENG_NM, ENG_ABBR_NM, WORD_DC, SRC_SE
+            FROM
+                T_STD_WORD
+            WHERE
+                USE_YN = 'Y'
+                AND SRC_SE IN ('MCEE', 'KECO', 'MOIS', 'HWIS2')
+                AND (PROJECT_ID IS NULL OR PROJECT_ID = #{projectId}::INTEGER)
+                AND COALESCE(STTS_CD, 'USE') NOT IN ('DEPRECATED', 'DISUSE')
+                AND POSITION(WORD_NM IN #{koNm}::TEXT) > 0
+            ORDER BY
+                WORD_NM, ARRAY_POSITION(ARRAY['MCEE', 'KECO', 'MOIS', 'HWIS2'], SRC_SE::TEXT), WORD_ID
+        ) W
+        ORDER BY
+            LENGTH(WORD_NM) DESC, WORD_NM
+    </select>
+
     <select id="getActiveWordList" resultType="BaseMap">
         /* getActiveWordList */
         SELECT

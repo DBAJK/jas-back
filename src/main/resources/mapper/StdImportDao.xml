@@ -4,14 +4,15 @@
 
     <!--
         표준사전 가져오기 (UID_DST_DIC_004)
-        원본 : 원천 사전 (SRC_SE = MCEE · KECO · MOIS · HWIS2), 대상 : 선택한 프로젝트(projectId)의 자체 표준 (SRC_SE = 'JAS')
-        원천 사전은 모든 프로젝트가 같이 본다 (PROJECT_ID NULL, 또는 이 프로젝트 전용으로 적재한 행)
+        원본 : 공통 표준 (T_STD_*, SRC_SE = MCEE · KECO · MOIS · HWIS2, 사용 중인 행)
+               모든 프로젝트가 같이 본다 (PROJECT_ID NULL, 또는 이 프로젝트 전용으로 적재한 행)
+        대상 : 선택한 프로젝트(projectId)의 자체 표준 (T_STD_*, SRC_SE = 'JAS')
         목록은 단어 · 용어 · 도메인을 같은 모양(AS_IS_NM · AS_IS_ABBR)으로 돌려주고,
         자체 표준과 겹치는지 함께 조회한다
           JAS_ABBR_NM : 같은 약어(분류어)를 쓰는 자체 표준의 명칭 (이름도 같으면 동일, 다르면 약어 중복)
           JAS_NM_ABBR : 같은 명칭을 쓰는 자체 표준의 약어       (약어가 다르면 의미 중복)
         자체 표준 약어 유니크 인덱스(UX_STD_*_JAS_ABBR)가 USE_YN 과 관계없이 걸려 있어 겹침 검사도 USE_YN 을 보지 않는다
-        원천 사전은 출처당 수천 ~ 수만 건이라 목록은 최대 1,000건
+        공통 표준은 출처당 수천 ~ 수만 건이라 목록은 최대 1,000건
     -->
 
     <sql id="srcWhere">
@@ -24,7 +25,7 @@
     <!-- ═══════════════ 목록 ═══════════════ -->
 
     <select id="getWordList" resultType="BaseMap">
-        /* getWordList : 가져올 원천 단어 */
+        /* getWordList : 가져올 공통 표준 단어 */
         SELECT
             S.WORD_ID AS SRC_ID
             , S.SRC_NO
@@ -49,7 +50,7 @@
     </select>
 
     <select id="getTermList" resultType="BaseMap">
-        /* getTermList : 가져올 원천 용어 (참고 : 구성 단어 · 도메인) */
+        /* getTermList : 가져올 공통 표준 용어 (참고 : 구성 단어 · 도메인) */
         SELECT
             S.TERM_ID AS SRC_ID
             , S.SRC_NO
@@ -75,7 +76,7 @@
     </select>
 
     <select id="getDomainList" resultType="BaseMap">
-        /* getDomainList : 가져올 원천 도메인 (원천 분류어는 허용 분류어 목록이라 자체 표준에서는 1개로 정해야 한다) */
+        /* getDomainList : 가져올 공통 표준 도메인 (원천 분류어는 허용 분류어 목록이라 자체 표준에서는 1개로 정해야 한다) */
         SELECT
             S.DMN_ID AS SRC_ID
             , S.SRC_NO
@@ -228,15 +229,17 @@
     </select>
 
     <insert id="copyDomain">
-        /* copyDomain : 원천 도메인 → 자체 표준 (명칭 · 분류어만 To-Be 로) */
+        /* copyDomain : 공통 표준 도메인 → 자체 표준 (명칭 · 분류어만 To-Be 로) */
         INSERT INTO T_STD_DOMAIN (
             DMN_ID, SRC_SE, DMN_NM, DMN_ABBR, DATA_TYPE, DMN_DC
-            , DMN_GROUP_NM, DMN_CL_NM, DATA_LEN, DATA_SCALE, PRVC_YN, ENCPT_YN, SRC_ATTR
+            , DMN_GROUP_NM, DMN_CL_NM, DATA_LEN, DATA_SCALE, PRVC_YN, ENCPT_YN
+            , STRG_FRMT, EXPRS_FRMT, UNIT_NM, ALWNC_VL
             , USE_YN, PROJECT_ID, CREATR_ID
         )
         SELECT
             #{newId}, 'JAS', #{toBeNm}, #{toBeAbbr}, S.DATA_TYPE, S.DMN_DC
-            , S.DMN_GROUP_NM, S.DMN_CL_NM, S.DATA_LEN, S.DATA_SCALE, S.PRVC_YN, S.ENCPT_YN, S.SRC_ATTR
+            , S.DMN_GROUP_NM, S.DMN_CL_NM, S.DATA_LEN, S.DATA_SCALE, S.PRVC_YN, S.ENCPT_YN
+            , S.STRG_FRMT, S.EXPRS_FRMT, S.UNIT_NM, S.ALWNC_VL
             , 'Y', #{projectId}::INTEGER, #{loginUserId}
         FROM
             T_STD_DOMAIN S
@@ -246,15 +249,15 @@
     </insert>
 
     <insert id="copyWord">
-        /* copyWord : 원천 단어 → 자체 표준 (단어명 · 영문약어만 To-Be 로) */
+        /* copyWord : 공통 표준 단어 → 자체 표준 (단어명 · 영문약어만 To-Be 로) */
         INSERT INTO T_STD_WORD (
             WORD_ID, SRC_SE, WORD_NM, ENG_NM, ENG_ABBR_NM, WORD_DC, WORD_SE, FRM_WORD_YN
-            , DMN_CL_NM, PRHB_WORD_LIST, CMN_STD_YN, ENACT_ORDR
+            , DMN_CL_NM, PRHB_WORD_LIST
             , STTS_CD, USE_YN, PROJECT_ID, CREATR_ID
         )
         SELECT
             #{newId}, 'JAS', #{toBeNm}, S.ENG_NM, #{toBeAbbr}, S.WORD_DC, COALESCE(S.WORD_SE, '명사'), S.FRM_WORD_YN
-            , S.DMN_CL_NM, S.PRHB_WORD_LIST, S.CMN_STD_YN, S.ENACT_ORDR
+            , S.DMN_CL_NM, S.PRHB_WORD_LIST
             , 'USE', 'Y', #{projectId}::INTEGER, #{loginUserId}
         FROM
             T_STD_WORD S
@@ -264,12 +267,11 @@
     </insert>
 
     <insert id="copyTerm">
-        /* copyTerm : 원천 용어 → 자체 표준
-           도메인 : 이 원천 도메인을 가져온 자체 도메인(이번 또는 이전 가져오기) → 같은 도메인명의 자체 도메인 → 없음 */
+        /* copyTerm : 공통 표준 용어 → 자체 표준
+           도메인 : 이 공통 표준 도메인을 가져온 자체 도메인(가져오기 이력, 이번 또는 이전 가져오기) → 같은 도메인명의 자체 도메인 → 없음 */
         INSERT INTO T_STD_TERM (
             TERM_ID, SRC_SE, TERM_NM, ENG_ABBR_NM, DMN_ID, TERM_DC, CMPS_WORD_NM
             , PRVC_YN, ENCPT_YN, ALWNC_VL, STRG_FRMT, EXPRS_FRMT, ADMIN_STD_CD_NM, JRSDC_INST_NM
-            , ENACT_ORDR, CMN_STD_MPNG_YN, CMN_STD_TERM_NM
             , STTS_CD, USE_YN, PROJECT_ID, CREATR_ID
         )
         SELECT
@@ -289,7 +291,6 @@
             )
             , S.TERM_DC, S.CMPS_WORD_NM
             , S.PRVC_YN, S.ENCPT_YN, S.ALWNC_VL, S.STRG_FRMT, S.EXPRS_FRMT, S.ADMIN_STD_CD_NM, S.JRSDC_INST_NM
-            , S.ENACT_ORDR, S.CMN_STD_MPNG_YN, S.CMN_STD_TERM_NM
             , 'USE', 'Y', #{projectId}::INTEGER, #{loginUserId}
         FROM
             T_STD_TERM S

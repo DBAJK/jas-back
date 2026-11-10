@@ -1,6 +1,7 @@
 package jas.jasback.domain.chat.service;
 
 import jas.jasback.com.BaseMap;
+import jas.jasback.domain.ntf.service.NtfService;
 import jas.jasback.domain.chat.dao.StdDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -38,8 +39,9 @@ public class StdVerifyService {
 
     private final StdDao stdDao;
     private final ChatService chatService;
+    private final NtfService ntfService;
 
-    public void verify(String channelId, Integer projectId, String text, String fileNm) {
+    public void verify(String channelId, Integer projectId, String text, String fileNm, String userId) {
         Map<String, String> columns = extractColumns(text);
         if (columns.isEmpty()) {
             chatService.postBotCard(channelId, "검증할 용어(컬럼명)를 찾지 못했습니다.", "HELP", new CardBuilder("검증 방법")
@@ -117,6 +119,12 @@ public class StdVerifyService {
         chatService.postBotCard(channelId,
                 String.format("%d건 검증 완료. 위반 %d건, 경고 %d건입니다.", results.size(), violationCnt, warningCnt),
                 "VERIFY", card.build());
+
+        // 알림 : 검증 결과 (요청자)
+        ntfService.notify(List.of(userId), null, projectId, "VERIFY",
+                String.format("표준용어 검증 완료%s", fileNm != null ? " · " + fileNm : ""),
+                String.format("%d건 중 적합 %d건, 위반 %d건, 경고 %d건", results.size(), okCnt, violationCnt, warningCnt),
+                "/chat/ChatRoom", Map.of("channelId", channelId));
 
         // 첫 번째 위반 건 수정 권고
         results.stream()

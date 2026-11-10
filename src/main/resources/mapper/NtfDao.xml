@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.ntf.dao.NtfDao">
+
+    <!--
+        알림 (UID_DST_NTF_001) : T_NTF · T_NTF_SET (sql/06_ntf.sql)
+        알림은 받는 사람 본인만 본다 (모든 조회 · 수정 조건에 RCVR_ID = 로그인 사용자)
+    -->
+
+    <!-- 받는 사람마다 한 행. 알림 설정에서 이 유형을 끈 사람은 뺀다. 만든 행을 돌려준다 (실시간 전송용) -->
+    <select id="insertNtf" resultType="BaseMap" flushCache="true" useCache="false">
+        /* insertNtf */
+        INSERT INTO T_NTF (RCVR_ID, PROJECT_ID, NTF_TY, NTF_TTL, NTF_CN, LINK_URL, LINK_STATE)
+        SELECT R.RCVR_ID, #{projectId}::INTEGER, #{ntfTy}, #{ntfTtl}, #{ntfCn}, #{linkUrl}, #{linkState}
+        FROM (
+            SELECT DISTINCT RCVR_ID FROM UNNEST(
+                <foreach collection="rcvrIds" item="id" open="ARRAY[" separator="," close="]::VARCHAR[]">#{id}</foreach>
+            ) AS RCVR_ID
+        ) R
+        WHERE NOT EXISTS (
+            SELECT 1 FROM T_NTF_SET S
+            WHERE S.USER_ID = R.RCVR_ID AND S.NTF_TY = #{ntfTy} AND S.RCV_YN = 'N'
+        )
+        RETURNING NTF_SN, RCVR_ID, PROJECT_ID, NTF_TY, NTF_TTL, NTF_CN, LINK_URL, LINK_STATE, READ_YN
+            , TO_CHAR(CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+    </select>
+
+    <select id="getNtfList" resultType="BaseMap">
+        /* getNtfList : 최근 순 최대 1,000건 */
+        SELECT
+            N.NTF_SN, N.PROJECT_ID, P.PROJECT_NM, N.NTF_TY, N.NTF_TTL, N.NTF_CN, N.LINK_URL, N.LINK_STATE, N.READ_YN
+            , TO_CHAR(N.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+            , TO_CHAR(N.READ_DT, 'YYYY-MM-DD HH24:MI') AS READ_DT
+        FROM
+            T_NTF N
+            LEFT JOIN T_PROJECT P ON P.PROJECT_ID = N.PROJECT_ID
+        WHERE
+            N.RCVR_ID = #{userId}
+            <if test="ntfTy != null and ntfTy != ''">
+                AND N.NTF_TY = #{ntfTy}
+            </if>
+            <if test="readYn != null and readYn != ''">
+                AND N.READ_YN = #{readYn}
+            </if>
+            <if test="fromDt != null and fromDt != ''">
+                AND N.CRT_DT &gt;= #{fromDt}::DATE
+            </if>
+            <if test="toDt != null and toDt != ''">
+                AND N.CRT_DT &lt; #{toDt}::DATE + 1
+            </if>
+        ORDER BY N.NTF_SN DESC
+        LIMIT 1000
+    </select>
+
+    <select id="getUnreadCnt" resultType="int">
+        /* getUnreadCnt */
+        SELECT COUNT(*) FROM T_NTF WHERE RCVR_ID = #{userId} AND READ_YN = 'N'
+    </select>
+
+    <update id="updateRead">
+        /* updateRead */
+        UPDATE T_NTF
+        SET READ_YN = 'Y', READ_DT = NOW()
+        WHERE NTF_SN = #{ntfSn}::BIGINT
+            AND RCVR_ID = #{userId}
+            AND READ_YN = 'N'
+    </update>
+
+    <update id="updateReadAll">
+        /* updateReadAll : 조회 조건의 유형만 (비우면 전체) */
+        UPDATE T_NTF
+        SET READ_YN = 'Y', READ_DT = NOW()
+        WHERE RCVR_ID = #{userId}
+            AND READ_YN = 'N'
+            <if test="ntfTy != null and ntfTy != ''">
+                AND NTF_TY = #{ntfTy}
+            </if>
+    </update>
+
+    <select id="getSetList" resultType="BaseMap">
+        /* getSetList : 설정한 유형만 (없는 유형은 받는다) */
+        SELECT NTF_TY, RCV_YN FROM T_NTF_SET WHERE USER_ID = #{userId}
+    </select>
+
+    <insert id="mergeSet">
+        /* mergeSet */
+        INSERT INTO T_NTF_SET (USER_ID, NTF_TY, RCV_YN, MDFCN_DT)
+        VALUES (#{userId}, #{ntfTy}, #{rcvYn}, NOW())
+        ON CONFLICT (USER_ID, NTF_TY) DO UPDATE SET RCV_YN = EXCLUDED.RCV_YN, MDFCN_DT = NOW()
+    </insert>
+
+    <select id="getProjectUserIds" resultType="String">
+        /* getProjectUserIds : 표준 변경 알림 대상 */
+        SELECT PU.USER_ID FROM T_PROJECT_USER PU WHERE PU.PROJECT_ID = #{projectId}::INTEGER
+    </select>
+</mapper>

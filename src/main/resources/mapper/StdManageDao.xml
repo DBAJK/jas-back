@@ -307,4 +307,76 @@
             AND <include refid="jasWhere"><property name="alias" value="T"/></include>
     </update>
 
+    <!-- ═══════════════ 코드 관리 탭 : 코드성 용어의 코드값 (sql/05_code_val.sql) ═══════════════ -->
+
+    <!-- 코드성 용어 : 자체 표준 용어 중 도메인 분류어가 CD 이거나 영문약어가 _CD 로 끝나는 용어 -->
+    <sql id="codeTermWhere">
+        T.USE_YN = 'Y'
+        AND <include refid="jasWhere"><property name="alias" value="T"/></include>
+        AND (UPPER(D.DMN_ABBR) = 'CD' OR UPPER(T.ENG_ABBR_NM) LIKE '%\_CD')
+    </sql>
+
+    <select id="getCodeTermList" resultType="BaseMap">
+        /* getCodeTermList : 코드성 용어와 등록된 코드값 수 */
+        SELECT
+            T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM, COALESCE(T.STTS_CD, 'USE') AS STTS_CD
+            , UPPER(D.DMN_ABBR) AS DMN_ABBR, D.DMN_NM, D.DMN_CL_NM, D.DATA_TYPE, D.DATA_LEN, D.DATA_SCALE
+            , (SELECT COUNT(*) FROM T_STD_CODE_VAL V
+               WHERE V.PROJECT_ID = T.PROJECT_ID AND V.TERM_ID = T.TERM_ID) AS CODE_CNT
+        FROM
+            T_STD_TERM T
+            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+        WHERE
+            <include refid="codeTermWhere"/>
+            <if test="keyword != null and keyword != ''">
+                AND (T.TERM_NM ILIKE '%' || #{keyword} || '%' OR T.ENG_ABBR_NM ILIKE '%' || #{keyword} || '%')
+            </if>
+        ORDER BY T.TERM_NM
+        LIMIT 1000
+    </select>
+
+    <select id="getCodeTerm" resultType="BaseMap">
+        /* getCodeTerm : 코드값을 고칠 수 있는 용어인지 */
+        SELECT
+            T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM, D.DATA_TYPE, D.DATA_LEN
+        FROM
+            T_STD_TERM T
+            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+        WHERE
+            T.TERM_ID = #{termId}
+            AND <include refid="codeTermWhere"/>
+    </select>
+
+    <select id="getCodeValList" resultType="BaseMap">
+        /* getCodeValList */
+        SELECT
+            V.CODE_VL, V.CODE_NM, V.CODE_DC, V.SORT_ORD, V.USE_YN
+            , COALESCE(U.USER_NM, COALESCE(V.MDFR_ID, V.CREATR_ID))::VARCHAR AS CHGR_NM
+            , TO_CHAR(COALESCE(V.MDFCN_DT, V.CRT_DT), 'YYYY-MM-DD HH24:MI') AS CHG_DT
+        FROM
+            T_STD_CODE_VAL V
+            LEFT JOIN T_USER U ON U.USER_ID = COALESCE(V.MDFR_ID, V.CREATR_ID)
+        WHERE
+            V.PROJECT_ID = #{projectId}::INTEGER
+            AND V.TERM_ID = #{termId}
+        ORDER BY V.SORT_ORD, V.CODE_VL
+    </select>
+
+    <delete id="deleteCodeVal">
+        /* deleteCodeVal : 용어의 코드값 전체 (저장은 목록을 통째로 바꾼다) */
+        DELETE FROM T_STD_CODE_VAL
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND TERM_ID = #{termId}
+    </delete>
+
+    <insert id="insertCodeVal">
+        /* insertCodeVal */
+        INSERT INTO T_STD_CODE_VAL (
+            PROJECT_ID, TERM_ID, CODE_VL, CODE_NM, CODE_DC, SORT_ORD, USE_YN, CREATR_ID, MDFCN_DT, MDFR_ID
+        ) VALUES
+        <foreach collection="items" item="item" separator=",">
+            (#{projectId}::INTEGER, #{termId}, #{item.codeVl}, #{item.codeNm}, #{item.codeDc}, #{item.sortOrd}::INTEGER, #{item.useYn}
+            , #{loginUserId}, NOW(), #{loginUserId})
+        </foreach>
+    </insert>
 </mapper>

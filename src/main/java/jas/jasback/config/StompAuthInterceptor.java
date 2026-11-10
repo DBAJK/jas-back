@@ -19,11 +19,13 @@ import java.security.Principal;
  * - CONNECT: Authorization 헤더의 JWT 검증 후 사용자 지정
  * - SUBSCRIBE: /topic/chat/{channelId} 는 REST 와 같은 기준으로 접근할 수 있는 채널만 구독
  *   (속하지 않은 프로젝트의 채널, 다른 사용자의 표준봇 DM, 관리자가 아닌 사용자의 승인 채널 차단)
+ * - SUBSCRIBE: /topic/ntf/{userId} (알림) 는 본인만 구독
  */
 @Component
 @RequiredArgsConstructor
 public class StompAuthInterceptor implements ChannelInterceptor {
     private static final String TOPIC_PREFIX = "/topic/chat/";
+    private static final String NTF_PREFIX = "/topic/ntf/";
 
     private final JwtUtil jwtUtil;
     private final ChatAccessChecker accessChecker;
@@ -60,6 +62,11 @@ public class StompAuthInterceptor implements ChannelInterceptor {
             if (destination != null
                     && destination.startsWith(TOPIC_PREFIX)
                     && !accessChecker.canAccess(destination.substring(TOPIC_PREFIX.length()), user.getName())) {
+                throw new MessagingException("FORBIDDEN");
+            }
+            if (destination != null
+                    && destination.startsWith(NTF_PREFIX)
+                    && !destination.substring(NTF_PREFIX.length()).equals(user.getName())) {
                 throw new MessagingException("FORBIDDEN");
             }
         }

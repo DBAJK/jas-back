@@ -75,6 +75,27 @@ public class StdManageController {
         return stdManageService.deleteTerm(termId, loginUserId, utilProject.require(projectId));
     }
 
+    /* ───── 코드 관리 탭 : 코드성 용어의 코드값 ───── */
+
+    @GetMapping("/code-term")
+    public List<BaseMap> getCodeTermList(@QueryParam BaseMap body,
+                                         @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        return stdManageService.getCodeTermList(body, utilProject.require(projectId));
+    }
+
+    @GetMapping("/code-val")
+    public List<BaseMap> getCodeValList(@RequestParam String termId,
+                                        @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        return stdManageService.getCodeValList(termId, utilProject.require(projectId));
+    }
+
+    @PostMapping("/code-val")
+    public BaseMap saveCodeVals(@RequestBody Map<String, Object> body,
+                                @RequestAttribute("loginUserId") String loginUserId,
+                                @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        return stdManageService.saveCodeVals(body, loginUserId, utilProject.require(projectId));
+    }
+
     /* ───── 엑셀 업로드 ───── */
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

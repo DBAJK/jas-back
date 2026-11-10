@@ -1,6 +1,7 @@
 package jas.jasback.domain.chat.service;
 
 import jas.jasback.com.BaseMap;
+import jas.jasback.domain.ntf.service.NtfService;
 import jas.jasback.domain.chat.dao.StdDao;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,6 +16,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -25,6 +27,8 @@ import java.util.stream.Collectors;
  * 신청 흐름 : 요청 해석 → 신청 초안 카드(DRAFT) → [초안 수정] → [일괄 신청] 접수(WAIT, 신청번호 발급)
  *            → 승인-처리 채널에 승인 요청 카드 → [전체 승인] / [건별 승인] / [반려] → 표준사전 반영
  * - 기존 표준단어 조합 · 도메인 · 중복/유사 검사는 표준사전 조회로, 신규 단어의 영문명 · 약어 · 설명은 jas-mcp AI 추천으로 만든다.
+ * - 한글명은 이 프로젝트의 자체 표준 단어로 먼저 나누고, 남은 부분은 공통 표준 단어로 나눈다.
+ *   공통 표준 단어는 AI 추천 없이 그대로 신청 항목에 넣는다. (승인되면 이 프로젝트의 자체 표준으로 등록)
  */
 @Slf4j
 @Service
@@ -38,10 +42,14 @@ public class StdRequestService {
     private static final Pattern PARTICLE_END = Pattern.compile(".*(에|을|를|이|가|은|는|의|로|와|과|쓸|할|될|한|된|용)$");
     private static final String[] CIRCLED = {"①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"};
     private static final double SIMILAR_MIN_SCORE = 0.3;
+    private static final Map<String, String> COMMON_SRC_NM = Map.of("MCEE", "기후부", "KECO", "환경공단", "MOIS", "행정안전부", "HWIS2", "2차");
+    /** 공통 표준 단어를 그대로 가져온 신청 항목의 설명 머리말 (예: 공통 표준(행정안전부) 채택 · ...) */
+    private static final String COMMON_ADOPTED_PREFIX = "공통 표준(";
 
     private final StdDao stdDao;
     private final ChatService chatService;
     private final RecommendClient recommendClient;
+    private final NtfService ntfService;
 
     /* ═══════════════ 신청 초안 ═══════════════ */
 
@@ -79,24 +87,35 @@ public class StdRequestService {
         boolean isTerm = segments.size() >= 2;
         List<BaseMap> items = new ArrayList<>();
 
-        // ① 신규 단어 : AI 추천 (jas-mcp → MCP 표준사전 조회 + LLM)
+        // ① 신규 단어 : 공통 표준 단어는 그대로, 나머지는 AI 추천 (jas-mcp → MCP 표준사전 조회 + LLM)
+        int commonCnt = 0;
+        boolean llmCalled = false;
         for (Segment segment : segments) {
             if (segment.existing) {
                 continue;
             }
             BaseMap item = newItem("WORD", segment.koNm);
-            BaseMap recommend = recommendClient.recommend(segment.koNm, userId, projectId);
-            if (RecommendClient.isOk(recommend)) {
-                Map<?, ?> rec = (Map<?, ?>) recommend.get("recommendation");
-                item.set("engNm", str(rec.get("enName")))
-                        .set("engAbbrNm", str(rec.get("abbr")).toUpperCase())
-                        .set("itemDc", truncate(str(rec.get("reason")), 1000))
-                        .set("llmYn", "Y")
-                        .set("basedOn", rec.get("basedOn") instanceof List<?> list
-                                ? list.stream().map(String::valueOf).collect(Collectors.joining(","))
-                                : null);
+            if (segment.srcSe != null) {
+                String dc = COMMON_ADOPTED_PREFIX + COMMON_SRC_NM.getOrDefault(segment.srcSe, segment.srcSe) + ") 채택";
+                item.set("engNm", segment.engNm)
+                        .set("engAbbrNm", segment.abbr)
+                        .set("itemDc", truncate(segment.wordDc.isEmpty() ? dc : dc + " · " + segment.wordDc, 1000));
+                commonCnt++;
             } else {
-                item.set("note", "AI 추천 실패 · " + str(recommend.get("message")));
+                llmCalled = true;
+                BaseMap recommend = recommendClient.recommend(segment.koNm, userId, projectId);
+                if (RecommendClient.isOk(recommend)) {
+                    Map<?, ?> rec = (Map<?, ?>) recommend.get("recommendation");
+                    item.set("engNm", str(rec.get("enName")))
+                            .set("engAbbrNm", str(rec.get("abbr")).toUpperCase())
+                            .set("itemDc", truncate(str(rec.get("reason")), 1000))
+                            .set("llmYn", "Y")
+                            .set("basedOn", rec.get("basedOn") instanceof List<?> list
+                                    ? list.stream().map(String::valueOf).collect(Collectors.joining(","))
+                                    : null);
+                } else {
+                    item.set("note", "AI 추천 실패 · " + str(recommend.get("message")));
+                }
             }
             if (!isTerm && abbrHint != null) {
                 item.set("engAbbrNm", abbrHint);
@@ -156,7 +175,9 @@ public class StdRequestService {
         }
 
         boolean aiFailed = items.stream().anyMatch(i -> str(i.get("note")).startsWith("AI 추천 실패"));
-        String message = String.format("요청을 해석해 %d건의 초안을 만들었습니다. MCP로 표준사전을 조회했습니다.", items.size())
+        String message = String.format("요청을 해석해 %d건의 초안을 만들었습니다.", items.size())
+                + (commonCnt > 0 ? String.format(" 공통 표준 단어 %d건은 그대로 가져왔습니다.", commonCnt) : "")
+                + (llmCalled ? " MCP로 표준사전을 조회했습니다." : "")
                 + (aiFailed ? " AI 추천에 실패한 항목은 [초안 수정]으로 직접 입력해 주세요." : "");
         BaseMap posted = chatService.postBotCard(channelId, message, "REQ_DRAFT",
                 buildDraftCard(getReqOrThrow(reqSn), getItems(reqSn)));
@@ -256,6 +277,8 @@ public class StdRequestService {
         }
         stdDao.updateReq(new BaseMap().set("reqSn", reqSn).set("aprvMsgId", aprvMsgId));
         req = getReqOrThrow(reqSn);
+        notifyManagers(req, "승인 요청 " + reqNo,
+                String.format("%s · %d건 (%s)", req.get("reqUserNm"), items.size(), itemNames(items)), userId);
 
         String message = ("Y".equals(req.get("editYn")) ? "초안 수정 반영 후 " : "") + items.size() + "건을 접수했습니다.";
         BaseMap done = chatService.postBotCard(channelId, message, "REQ_DONE", buildDoneCard(req, items));
@@ -291,6 +314,7 @@ public class StdRequestService {
         Map<String, Integer> approvedBySe = new LinkedHashMap<>();
         List<String> rejectedNames = new ArrayList<>();
         List<String> synonyms = new ArrayList<>();
+        List<String> registeredNames = new ArrayList<>();
 
         for (BaseMap item : items) {
             String itemSe = str(item.get("itemSe"));
@@ -309,6 +333,7 @@ public class StdRequestService {
             } else {
                 stdId = registerStd(item, userId, projectId);
                 result.set("sttsCd", "APPROVED").set("stdId", stdId);
+                registeredNames.add(seNm(itemSe) + " " + item.get("koNm") + "(" + str(item.get("engAbbrNm")) + ")");
             }
             stdDao.updateReqItemResult(result);
             approvedBySe.merge(itemSe, 1, Integer::sum);
@@ -327,6 +352,12 @@ public class StdRequestService {
         }
 
         int approvedCnt = approvedBySe.values().stream().mapToInt(Integer::intValue).sum();
+        if (!registeredNames.isEmpty()) {
+            List<String> except = List.of(userId, str(req.get("reqUserId")));
+            ntfService.notify(ntfService.getProjectUserIds(projectId), except, projectId, "STD_CHG",
+                    String.format("표준 %d건 반영 (%s)", registeredNames.size(), str(req.get("reqNo"))),
+                    String.join(", ", registeredNames), "/hist/ChgHist", null);
+        }
         String sttsCd = rejectedNames.isEmpty() ? "APPROVED" : approvedCnt == 0 ? "REJECTED" : "PARTIAL";
         stdDao.updateReq(new BaseMap()
                 .set("reqSn", reqSn)
@@ -399,6 +430,14 @@ public class StdRequestService {
                     + (req.get("rjctRsn") != null ? " 사유: " + req.get("rjctRsn") : "");
             chatService.postBot((String) req.get("channelId"), notice);
         }
+
+        // 알림 : 처리 결과 (신청자)
+        String sttsCd = str(req.get("sttsCd"));
+        ntfService.notify(List.of(str(req.get("reqUserId"))), List.of(userId), req.get("projectId"),
+                "REJECTED".equals(sttsCd) ? "REJECTED" : "APPROVED",
+                String.format("%s 신청 %s", req.get("reqNo"), sttsNm(sttsCd)),
+                "처리자 " + req.get("aprvrNm") + (req.get("rjctRsn") != null ? " · 사유 : " + req.get("rjctRsn") : ""),
+                "/chat/ChatRoom", Map.of("channelId", str(req.get("channelId"))));
         return new BaseMap().set("reqNo", req.get("reqNo")).set("sttsCd", req.get("sttsCd"));
     }
 
@@ -472,6 +511,8 @@ public class StdRequestService {
                 chatService.postBotCard((String) aprvChannel.get("channelId"),
                         String.format("승인 대기 %d일이 지났습니다. %s", days, mention).trim(), "REMIND", card);
                 stdDao.updateReq(new BaseMap().set("reqSn", target.get("reqSn")).set("remindCnt", remindCnt + 1));
+                notifyManagers(target, String.format("승인 대기 %d일 경과 %s", days, str(target.get("reqNo"))),
+                        target.get("reqUserNm") + " · 신청 " + target.get("submitDt"), null);
             }
         } catch (Exception e) {
             log.error("[remind] 승인 대기 리마인드 실패", e);
@@ -586,7 +627,7 @@ public class StdRequestService {
         if ("TERM".equals(item.get("itemSe"))) {
             return koNm + " / " + abbrText;
         }
-        return koNm + " / " + abbrText + " · 신규";
+        return koNm + " / " + abbrText + (str(item.get("itemDc")).startsWith(COMMON_ADOPTED_PREFIX) ? " · 공통 표준" : " · 신규");
     }
 
     private String similarSummary(List<BaseMap> items) {
@@ -796,50 +837,86 @@ public class StdRequestService {
         return result.toString();
     }
 
-    /** 한글명을 기존 표준단어로 나눈다. (긴 단어 우선, 없는 부분은 신규 단어) */
+    /** 한글명을 기존 표준단어로 나눈다. (자체 표준 → 공통 표준 순, 각각 긴 단어 우선, 둘 다 없는 부분은 신규 단어) */
     private List<Segment> splitByWords(String koName, Integer projectId) {
-        List<BaseMap> words = stdDao.getWordListInName(new BaseMap().set("koNm", koName).set("projectId", projectId));
+        BaseMap param = new BaseMap().set("koNm", koName).set("projectId", projectId);
+        return splitByWords(koName, stdDao.getWordListInName(param), () -> stdDao.getCommonWordListInName(param));
+    }
+
+    /**
+     * 자체 표준 단어로 먼저 나누고, 남은 부분만 공통 표준 단어로 다시 나눈다.
+     * 공통 표준 단어는 남은 부분이 있을 때만 조회한다. (출처당 수천 ~ 수만 건)
+     */
+    static List<Segment> splitByWords(String koName, List<BaseMap> jasWords, Supplier<List<BaseMap>> commonWords) {
+        List<Segment> segments = new ArrayList<>();
+        List<BaseMap> common = null;
+        for (Segment segment : splitBy(koName, jasWords, true)) {
+            if (segment.existing) {
+                segments.add(segment);
+                continue;
+            }
+            if (common == null) {
+                common = commonWords.get();
+            }
+            segments.addAll(splitBy(segment.koNm, common, false));
+        }
+        return segments;
+    }
+
+    /** text 를 words(긴 단어 우선 정렬)로 나눈다. 맞는 단어가 없는 글자는 이어 붙여 신규 단어 하나로 둔다. */
+    private static List<Segment> splitBy(String text, List<BaseMap> words, boolean jas) {
         List<Segment> segments = new ArrayList<>();
         StringBuilder unknown = new StringBuilder();
 
         int index = 0;
-        while (index < koName.length()) {
+        while (index < text.length()) {
             BaseMap match = null;
             for (BaseMap word : words) {
-                if (koName.startsWith(str(word.get("wordNm")), index)) {
+                if (text.startsWith(str(word.get("wordNm")), index)) {
                     match = word;
                     break;
                 }
             }
             if (match == null) {
-                unknown.append(koName.charAt(index++));
+                unknown.append(text.charAt(index++));
                 continue;
             }
             if (!unknown.isEmpty()) {
-                segments.add(new Segment(unknown.toString(), "", "", false));
+                segments.add(Segment.unknown(unknown.toString()));
                 unknown.setLength(0);
             }
             String wordNm = str(match.get("wordNm"));
-            segments.add(new Segment(wordNm, str(match.get("engAbbrNm")).toUpperCase(), str(match.get("engNm")), true));
+            segments.add(new Segment(wordNm, str(match.get("engAbbrNm")).toUpperCase(), str(match.get("engNm")), jas,
+                    jas ? null : str(match.get("srcSe")), jas ? "" : str(match.get("wordDc"))));
             index += wordNm.length();
         }
         if (!unknown.isEmpty()) {
-            segments.add(new Segment(unknown.toString(), "", "", false));
+            segments.add(Segment.unknown(unknown.toString()));
         }
         return segments;
     }
 
-    private static class Segment {
+    static class Segment {
         final String koNm;
+        /** 이 프로젝트의 자체 표준에 이미 있는 단어 (신청 항목을 만들지 않는다) */
         final boolean existing;
+        /** 공통 표준 단어의 출처 (MCEE · KECO · MOIS · HWIS2). 자체 표준 · 신규 단어는 null */
+        final String srcSe;
+        final String wordDc;
         String abbr;
         String engNm;
 
-        Segment(String koNm, String abbr, String engNm, boolean existing) {
+        Segment(String koNm, String abbr, String engNm, boolean existing, String srcSe, String wordDc) {
             this.koNm = koNm;
             this.abbr = abbr;
             this.engNm = engNm;
             this.existing = existing;
+            this.srcSe = srcSe;
+            this.wordDc = wordDc;
+        }
+
+        static Segment unknown(String koNm) {
+            return new Segment(koNm, "", "", false, null, "");
         }
     }
 
@@ -876,6 +953,19 @@ public class StdRequestService {
     }
 
     /** 신청 프로젝트의 표준관리자 멘션 (@이름 @이름) */
+    /** 알림 : 승인 요청 (그 프로젝트의 표준관리자, 승인 채널로 이동) */
+    private void notifyManagers(BaseMap req, String title, String content, String exceptUserId) {
+        Object projectId = req.get("projectId");
+        BaseMap aprvChannel = chatService.getChannelBySe("APPROVAL", projectId);
+        List<String> managers = chatService.getManagerList(projectId).stream().map(m -> str(m.get("userId"))).toList();
+        ntfService.notify(managers, exceptUserId == null ? null : List.of(exceptUserId), projectId, "APRV_REQ", title, content,
+                "/chat/ChatRoom", aprvChannel == null ? null : Map.of("channelId", str(aprvChannel.get("channelId"))));
+    }
+
+    private static String itemNames(List<BaseMap> items) {
+        return items.stream().map(i -> str(i.get("koNm"))).collect(Collectors.joining(", "));
+    }
+
     private String mention(Object projectId) {
         return chatService.getManagerList(projectId).stream()
                 .map(m -> "@" + m.get("userNm"))

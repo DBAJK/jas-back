@@ -64,12 +64,12 @@ public class ChatBotService {
         chatService.typing(channelId, true);
         try {
             if (hasFile) {
-                stdVerifyService.verify(channelId, projectId, fileContent, fileNm);
+                stdVerifyService.verify(channelId, projectId, fileContent, fileNm, userId);
             } else if (command != null) {
                 switch (command) {
                     case "/조회" -> search(channelId, projectId, arg);
                     case "/신청" -> stdRequestService.createDraft(channel, userId, projectId, text);
-                    case "/검증" -> stdVerifyService.verify(channelId, projectId, arg, null);
+                    case "/검증" -> stdVerifyService.verify(channelId, projectId, arg, null, userId);
                     case "/승인" -> approveByCommand(channelId, userId, arg);
                     case "/반려" -> rejectByCommand(channelId, userId, arg);
                     case "/도움말", "/help" -> postHelp(channelId, null);
@@ -106,7 +106,7 @@ public class ChatBotService {
         String channelId = (String) channel.get("channelId");
         List<String> names = columnNames(text);
         if (!names.isEmpty()) {
-            stdVerifyService.verify(channelId, projectId, String.join(" ", names), null);
+            stdVerifyService.verify(channelId, projectId, String.join(" ", names), null, userId);
         } else if (REQUEST_INTENT.matcher(text).find()) {
             stdRequestService.createDraft(channel, userId, projectId, text);
         } else {

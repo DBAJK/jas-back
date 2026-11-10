@@ -42,4 +42,14 @@ public interface StdManageDao {
     int deprecateWord(BaseMap body);
 
     int deprecateTerm(BaseMap body);
+
+    List<BaseMap> getCodeTermList(BaseMap body);
+
+    BaseMap getCodeTerm(BaseMap body);
+
+    List<BaseMap> getCodeValList(BaseMap body);
+
+    int deleteCodeVal(BaseMap body);
+
+    int insertCodeVal(BaseMap body);
 }

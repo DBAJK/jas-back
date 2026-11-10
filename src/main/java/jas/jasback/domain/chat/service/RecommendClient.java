@@ -22,12 +22,19 @@ import java.util.Map;
  *   추천 약어는 프로젝트 표준사전에 따라 달라지므로 jas-mcp 에도 projectId 를 넘긴다.
  * - 로그 : 호출마다 t_rcmd_log 에 남긴다. (jas-mcp 의 meta 포함)
  * - 타임아웃 : jas.mcp.timeout-ms (기본 10초). jas-mcp 는 9초 안에 실패 응답을 준다.
+ * - 재시도 : 연결이 끊기거나 연결하지 못한 경우만 1회 다시 보낸다. (9주차 회의 : 하루 1~2회 응답 없이 끊기는 문제 임시 대응)
+ *   응답 시간 초과는 이미 10초를 썼으므로 다시 보내지 않고, 첫 시도에서 RETRY_BUDGET_MS 를 넘게 쓴 경우도 다시 보내지 않는다.
+ *   끊긴 원인 조사를 위해 예외 종류 · 걸린 시간을 경고 로그로 남긴다.
  *
  * 응답 : {status: OK | FAILED, recommendation: {koName, enName, abbr, reason, basedOn[]}, failReason, message, meta}
  */
 @Slf4j
 @Component
 public class RecommendClient {
+    private static final int MAX_ATTEMPTS = 2;
+    private static final long RETRY_BUDGET_MS = 2000;   // 첫 시도가 이 시간 안에 끊겼을 때만 다시 보낸다
+    private static final long RETRY_WAIT_MS = 300;
+
     private final StdDao stdDao;
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
@@ -64,31 +71,33 @@ public class RecommendClient {
             }
         }
 
-        BaseMap result;
-        try {
-            Map<?, ?> body = restClient.post()
-                    .uri("/recommend")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .headers(headers -> {
-                        if (token != null && !token.isBlank()) {
-                            headers.set("X-Internal-Token", token);
-                        }
-                    })
-                    .body(Map.of("koName", koName, "projectId", projectId))
-                    .retrieve()
-                    .body(Map.class);
-            result = body == null ? failed("INVALID_RESPONSE", "AI 추천 응답이 비어 있습니다.") : toBaseMap(body);
+        BaseMap result = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            long attemptStart = System.currentTimeMillis();
+            try {
+                result = call(koName, projectId);
+                break;
 
-        } catch (ResourceAccessException e) {
-            boolean timeout = e.getCause() instanceof SocketTimeoutException;
-            log.warn("[recommend] {} : {}", koName, e.getMessage());
-            result = timeout
-                    ? failed("TIMEOUT", "AI 추천 응답 시간(10초)을 초과했습니다.")
-                    : failed("API_ERROR", "AI 추천 서버에 연결할 수 없습니다.");
+            } catch (ResourceAccessException e) {
+                long elapsed = System.currentTimeMillis() - attemptStart;
+                boolean timeout = e.getCause() instanceof SocketTimeoutException;
+                log.warn("[recommend] {} : {}회차 연결 실패 ({}ms, {}) {}", koName, attempt, elapsed,
+                        e.getCause() == null ? e.getClass().getSimpleName() : e.getCause().getClass().getSimpleName(), e.getMessage());
+                if (timeout) {
+                    result = failed("TIMEOUT", "AI 추천 응답 시간(10초)을 초과했습니다.");
+                    break;
+                }
+                result = failed("API_ERROR", "AI 추천 서버에 연결할 수 없습니다.");
+                if (attempt == MAX_ATTEMPTS || elapsed > RETRY_BUDGET_MS) {
+                    break;
+                }
+                sleep(RETRY_WAIT_MS);
 
-        } catch (RestClientException e) {
-            log.warn("[recommend] {} : {}", koName, e.getMessage());
-            result = failed("API_ERROR", "AI 추천 서버 응답 오류입니다.");
+            } catch (RestClientException e) {
+                log.warn("[recommend] {} : {}", koName, e.getMessage());
+                result = failed("API_ERROR", "AI 추천 서버 응답 오류입니다.");
+                break;
+            }
         }
 
         if (isOk(result)) {
@@ -96,6 +105,29 @@ public class RecommendClient {
         }
         writeLog(koName, userId, projectId, "N", result, System.currentTimeMillis() - start);
         return result;
+    }
+
+    private BaseMap call(String koName, Integer projectId) {
+        Map<?, ?> body = restClient.post()
+                .uri("/recommend")
+                .contentType(MediaType.APPLICATION_JSON)
+                .headers(headers -> {
+                    if (token != null && !token.isBlank()) {
+                        headers.set("X-Internal-Token", token);
+                    }
+                })
+                .body(Map.of("koName", koName, "projectId", projectId))
+                .retrieve()
+                .body(Map.class);
+        return body == null ? failed("INVALID_RESPONSE", "AI 추천 응답이 비어 있습니다.") : toBaseMap(body);
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public static boolean isOk(BaseMap result) {

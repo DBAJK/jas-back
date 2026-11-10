@@ -35,6 +35,8 @@ public interface StdDao {
 
     List<BaseMap> getWordListInName(BaseMap body);
 
+    List<BaseMap> getCommonWordListInName(BaseMap body);
+
     List<BaseMap> getActiveWordList(BaseMap body);
 
     BaseMap getDomainByAbbr(BaseMap body);

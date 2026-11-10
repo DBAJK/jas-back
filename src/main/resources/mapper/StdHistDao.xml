@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.std.dao.StdHistDao">
+
+    <!--
+        표준 변경 이력 (변경 이력 조회 · 변경 상세 · 처리 이력)
+        이력은 확정 영역(T_JS_STD_*)의 차수 행이다. 승인할 때마다 차수 + 1 행이 쌓이므로 행 하나 = 변경 1건
+        변경 유형은 구분(CHG_SE) · 상태 · 직전 차수와 비교해 정한다
+          NEW 신규 / DISUSE 폐기 (DELETE 차수 · 폐기 상태) / MERGE 통합 (폐기예정 + 대체 단어 지정)
+          RENAME 명칭 변경 (직전 차수와 이름이 다름) / ATTR 속성 변경 (그 밖의 MODIFY)
+        이력번호 : HIS-{W|T|D}-{표준 ID}-{차수}
+    -->
+
+    <sql id="histBase">
+        WITH H AS (
+            SELECT
+                'WORD' AS STD_SE, W.WORD_ID AS STD_ID, W.STD_ORDR, W.CHG_SE, W.STTS_CD
+                , W.WORD_NM AS STD_NM, W.ENG_ABBR_NM AS STD_ABBR
+                , LAG(W.WORD_NM) OVER (PARTITION BY W.WORD_ID ORDER BY W.STD_ORDR) AS PREV_NM
+                , W.RPLC_WORD_ID AS RPLC_ID, W.APLCN_DT, W.CHG_RSN, W.REQ_SN, W.IMPORT_SN
+                , COALESCE(W.APRVR_ID, W.CREATR_ID) AS CHGR_ID
+            FROM T_JS_STD_WORD W
+            WHERE W.PROJECT_ID = #{projectId}::INTEGER
+                AND #{stdSe} IN ('', 'WORD')
+            UNION ALL
+            SELECT
+                'TERM', T.TERM_ID, T.STD_ORDR, T.CHG_SE, T.STTS_CD
+                , T.TERM_NM, T.ENG_ABBR_NM
+                , LAG(T.TERM_NM) OVER (PARTITION BY T.TERM_ID ORDER BY T.STD_ORDR)
+                , NULL, T.APLCN_DT, T.CHG_RSN, T.REQ_SN, T.IMPORT_SN
+                , COALESCE(T.APRVR_ID, T.CREATR_ID)
+            FROM T_JS_STD_TERM T
+            WHERE T.PROJECT_ID = #{projectId}::INTEGER
+                AND #{stdSe} IN ('', 'TERM')
+            UNION ALL
+            SELECT
+                'DOMAIN', D.DMN_ID, D.STD_ORDR, D.CHG_SE, D.STTS_CD
+                , D.DMN_NM, D.DMN_ABBR
+                , LAG(D.DMN_NM) OVER (PARTITION BY D.DMN_ID ORDER BY D.STD_ORDR)
+                , NULL, D.APLCN_DT, D.CHG_RSN, D.REQ_SN, D.IMPORT_SN
+                , COALESCE(D.APRVR_ID, D.CREATR_ID)
+            FROM T_JS_STD_DOMAIN D
+            WHERE D.PROJECT_ID = #{projectId}::INTEGER
+                AND #{stdSe} IN ('', 'DOMAIN')
+        ), HT AS (
+            SELECT
+                H.*
+                , CASE
+                    WHEN H.CHG_SE = 'NEW' THEN 'NEW'
+                    WHEN H.CHG_SE = 'DELETE' OR H.STTS_CD = 'DISUSE' THEN 'DISUSE'
+                    WHEN H.RPLC_ID IS NOT NULL AND H.STTS_CD = 'DEPRECATED' THEN 'MERGE'
+                    WHEN H.PREV_NM IS DISTINCT FROM H.STD_NM THEN 'RENAME'
+                    ELSE 'ATTR'
+                  END AS CHG_TY
+            FROM H
+        )
+    </sql>
+
+    <sql id="histColumns">
+        'HIS-' || LEFT(HT.STD_SE, 1) || '-' || HT.STD_ID || '-' || HT.STD_ORDR AS HIST_NO
+        , HT.STD_SE
+        , CASE HT.STD_SE WHEN 'WORD' THEN '표준단어' WHEN 'TERM' THEN '표준용어' ELSE '도메인' END AS STD_SE_NM
+        , HT.STD_ID, HT.STD_ORDR, HT.STD_NM, HT.STD_ABBR, HT.PREV_NM, HT.CHG_SE, HT.CHG_TY, HT.STTS_CD, HT.CHG_RSN
+        , HT.REQ_SN, HT.IMPORT_SN, HT.RPLC_ID
+        , HT.CHGR_ID, COALESCE(U.USER_NM, HT.CHGR_ID)::VARCHAR AS CHGR_NM
+        , TO_CHAR(HT.APLCN_DT, 'YYYY-MM-DD HH24:MI') AS APLCN_DT
+    </sql>
+
+    <!-- ═══════════════ 변경 이력 조회 ═══════════════ -->
+
+    <select id="getHistList" resultType="BaseMap">
+        /* getHistList : 최신 변경부터 최대 1,000 건 */
+        <include refid="histBase"/>
+        SELECT
+            <include refid="histColumns"/>
+        FROM HT
+        LEFT JOIN T_USER U ON U.USER_ID = HT.CHGR_ID
+        WHERE 1 = 1
+            <if test="chgTy != null and chgTy != ''">
+                AND HT.CHG_TY = #{chgTy}
+            </if>
+            <if test="fromDt != null and fromDt != ''">
+                AND HT.APLCN_DT &gt;= #{fromDt}::DATE
+            </if>
+            <if test="toDt != null and toDt != ''">
+                AND HT.APLCN_DT &lt; #{toDt}::DATE + 1
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    HT.STD_NM ILIKE '%' || #{keyword} || '%'
+                    OR HT.PREV_NM ILIKE '%' || #{keyword} || '%'
+                    OR HT.STD_ABBR ILIKE '%' || #{keyword} || '%'
+                    OR HT.STD_ID ILIKE '%' || #{keyword} || '%'
+                )
+            </if>
+        ORDER BY HT.APLCN_DT DESC, HT.STD_SE, HT.STD_ID, HT.STD_ORDR DESC
+        LIMIT 1000
+    </select>
+
+    <!-- ═══════════════ 변경 상세 ═══════════════ -->
+
+    <select id="getHist" resultType="BaseMap">
+        /* getHist : 이력 1 건 (변경 유형 · 변경자 포함) */
+        <include refid="histBase"/>
+        SELECT
+            <include refid="histColumns"/>
+            , (SELECT MAX(X.STD_ORDR) FROM HT X WHERE X.STD_SE = HT.STD_SE AND X.STD_ID = HT.STD_ID) AS LAST_ORDR
+        FROM HT
+        LEFT JOIN T_USER U ON U.USER_ID = HT.CHGR_ID
+        WHERE HT.STD_ID = #{stdId}
+            AND HT.STD_ORDR = #{stdOrdr}::INTEGER
+    </select>
+
+    <!-- 비교용 : 이 차수와 직전 차수의 전체 값. 테이블 · ID 컬럼은 서비스가 정한 값만 들어온다 -->
+    <select id="getStdVersionList" resultType="BaseMap">
+        /* getStdVersionList */
+        SELECT S.*
+        FROM ${tableNm} S
+        WHERE S.${idCol} = #{stdId}
+            AND S.PROJECT_ID = #{projectId}::INTEGER
+            AND S.STD_ORDR IN (#{stdOrdr}::INTEGER - 1, #{stdOrdr}::INTEGER)
+        ORDER BY S.STD_ORDR
+    </select>
+
+    <select id="getImpactTermList" resultType="BaseMap">
+        /* getImpactTermList : 단어는 영문약어에 그 약어가 들어간 용어, 도메인은 그 도메인을 쓰는 용어 (최신 차수 · 폐기 제외) */
+        SELECT
+            T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM, T.STTS_CD
+            , D.DMN_NM, D.DATA_TYPE
+        FROM V_JS_STD_TERM T
+        LEFT JOIN V_JS_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+        WHERE T.PROJECT_ID = #{projectId}::INTEGER
+            AND T.STTS_CD &lt;&gt; 'DISUSE'
+            <choose>
+                <when test="stdSe == 'DOMAIN'">
+                    AND T.DMN_ID = #{stdId}
+                </when>
+                <otherwise>
+                    AND STRING_TO_ARRAY(UPPER(T.ENG_ABBR_NM), '_') &amp;&amp; STRING_TO_ARRAY(UPPER(#{abbrList}), ',')
+                </otherwise>
+            </choose>
+        ORDER BY T.TERM_NM
+        LIMIT 500
+    </select>
+
+    <select id="getReq" resultType="BaseMap">
+        /* getReq : 승인 문서 (채팅 신청) */
+        SELECT
+            R.REQ_SN, R.REQ_NO, R.REQ_CN, R.STTS_CD, R.RJCT_RSN, R.CHANNEL_ID
+            , R.REQ_USER_ID, COALESCE(RU.USER_NM, R.REQ_USER_ID)::VARCHAR AS REQ_USER_NM
+            , R.APRVR_ID, COALESCE(AU.USER_NM, R.APRVR_ID)::VARCHAR AS APRVR_NM
+            , TO_CHAR(R.SUBMIT_DT, 'YYYY-MM-DD HH24:MI') AS SUBMIT_DT
+            , TO_CHAR(R.PRCS_DT, 'YYYY-MM-DD HH24:MI') AS PRCS_DT
+        FROM T_STD_REQ R
+        LEFT JOIN T_USER RU ON RU.USER_ID = R.REQ_USER_ID
+        LEFT JOIN T_USER AU ON AU.USER_ID = R.APRVR_ID
+        WHERE R.REQ_SN = #{reqSn}::BIGINT
+            AND R.PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+    <select id="getImport" resultType="BaseMap">
+        /* getImport : 승인 문서 (표준사전 가져오기) */
+        SELECT
+            I.IMPORT_SN, I.IMPORT_NO, I.SRC_SE, I.TRGT_SE
+            , I.WORD_CNT, I.TERM_CNT, I.DMN_CNT, I.MDFCN_CNT
+            , I.CREATR_ID, COALESCE(U.USER_NM, I.CREATR_ID)::VARCHAR AS CREATR_NM
+            , TO_CHAR(I.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+        FROM T_STD_IMPORT I
+        LEFT JOIN T_USER U ON U.USER_ID = I.CREATR_ID
+        WHERE I.IMPORT_SN = #{importSn}::BIGINT
+            AND I.PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+    <!-- ═══════════════ 처리 이력 (신청의 승인 · 반려 결과) ═══════════════ -->
+
+    <select id="getPrcsList" resultType="BaseMap">
+        /* getPrcsList : 처리를 마친 신청만, 처리일 기준 5년 이내 */
+        SELECT
+            R.REQ_SN, R.REQ_NO, R.REQ_CN, R.STTS_CD, R.RJCT_RSN
+            , COALESCE(RU.USER_NM, R.REQ_USER_ID)::VARCHAR AS REQ_USER_NM
+            , COALESCE(AU.USER_NM, R.APRVR_ID)::VARCHAR AS APRVR_NM
+            , TO_CHAR(R.SUBMIT_DT, 'YYYY-MM-DD HH24:MI') AS SUBMIT_DT
+            , TO_CHAR(R.PRCS_DT, 'YYYY-MM-DD HH24:MI') AS PRCS_DT
+            , TO_CHAR(R.PRCS_DT + INTERVAL '5 years', 'YYYY-MM-DD') AS KEEP_END_DT
+            , C.ITEM_CNT, C.APRV_CNT, C.RJCT_CNT
+        FROM T_STD_REQ R
+        LEFT JOIN T_USER RU ON RU.USER_ID = R.REQ_USER_ID
+        LEFT JOIN T_USER AU ON AU.USER_ID = R.APRVR_ID
+        LEFT JOIN LATERAL (
+            SELECT
+                COUNT(*) AS ITEM_CNT
+                , COUNT(*) FILTER (WHERE I.STTS_CD IN ('APPROVED', 'REUSE')) AS APRV_CNT
+                , COUNT(*) FILTER (WHERE I.STTS_CD = 'REJECTED') AS RJCT_CNT
+            FROM T_STD_REQ_ITEM I
+            WHERE I.REQ_SN = R.REQ_SN
+        ) C ON TRUE
+        WHERE R.PROJECT_ID = #{projectId}::INTEGER
+            AND R.STTS_CD IN ('APPROVED', 'PARTIAL', 'REJECTED')
+            AND R.PRCS_DT &gt;= NOW() - INTERVAL '5 years'
+            <if test="sttsCd != null and sttsCd != ''">
+                AND R.STTS_CD = #{sttsCd}
+            </if>
+            <if test="fromDt != null and fromDt != ''">
+                AND R.PRCS_DT &gt;= #{fromDt}::DATE
+            </if>
+            <if test="toDt != null and toDt != ''">
+                AND R.PRCS_DT &lt; #{toDt}::DATE + 1
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    R.REQ_NO ILIKE '%' || #{keyword} || '%'
+                    OR R.REQ_CN ILIKE '%' || #{keyword} || '%'
+                    OR RU.USER_NM ILIKE '%' || #{keyword} || '%'
+                    OR EXISTS (
+                        SELECT 1 FROM T_STD_REQ_ITEM I
+                        WHERE I.REQ_SN = R.REQ_SN
+                            AND (I.KO_NM ILIKE '%' || #{keyword} || '%' OR I.ENG_ABBR_NM ILIKE '%' || #{keyword} || '%')
+                    )
+                )
+            </if>
+        ORDER BY R.PRCS_DT DESC
+        LIMIT 1000
+    </select>
+
+    <select id="getReqItemList" resultType="BaseMap">
+        /* getReqItemList : 신청 항목과 그 항목으로 생긴 확정 차수 (있으면 변경 상세로 이동) */
+        SELECT
+            I.ITEM_SN, I.ITEM_SE
+            , CASE I.ITEM_SE WHEN 'WORD' THEN '표준단어' WHEN 'TERM' THEN '표준용어' ELSE '도메인' END AS ITEM_SE_NM
+            , I.KO_NM, I.ENG_NM, I.ENG_ABBR_NM, I.DMN_ABBR, I.DATA_TYPE, I.ITEM_DC, I.STTS_CD, I.STD_ID
+            , CASE WHEN J.STD_ORDR IS NOT NULL
+                THEN 'HIS-' || LEFT(I.ITEM_SE, 1) || '-' || I.STD_ID || '-' || J.STD_ORDR
+              END AS HIST_NO
+        FROM T_STD_REQ_ITEM I
+        LEFT JOIN LATERAL (
+            SELECT X.STD_ORDR FROM (
+                SELECT W.STD_ORDR FROM T_JS_STD_WORD W
+                WHERE I.ITEM_SE = 'WORD' AND W.WORD_ID = I.STD_ID AND W.REQ_SN = I.REQ_SN
+                UNION ALL
+                SELECT T.STD_ORDR FROM T_JS_STD_TERM T
+                WHERE I.ITEM_SE = 'TERM' AND T.TERM_ID = I.STD_ID AND T.REQ_SN = I.REQ_SN
+                UNION ALL
+                SELECT D.STD_ORDR FROM T_JS_STD_DOMAIN D
+                WHERE I.ITEM_SE = 'DOMAIN' AND D.DMN_ID = I.STD_ID AND D.REQ_SN = I.REQ_SN
+            ) X
+            ORDER BY X.STD_ORDR DESC
+            LIMIT 1
+        ) J ON TRUE
+        WHERE I.REQ_SN = #{reqSn}::BIGINT
+        ORDER BY I.ITEM_SN
+    </select>
+</mapper>

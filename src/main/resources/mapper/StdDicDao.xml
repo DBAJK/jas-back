@@ -6,9 +6,14 @@
         표준사전 관리 화면 조회 (UID_DST_DIC_001 표준단어 관리 / UID_DST_DIC_002 표준용어 관리)
         SRC_SE  : JAS 자체 · MCEE 기후부 · KECO 환경공단 · MOIS 행정안전부 · HWIS2 2차 (sql/std_dic_ddl.sql)
         STTS_CD : USE(사용) · PENDING(승인대기) · DEPRECATED(폐기예정) · VERIFY(검증필요)
-        자체 표준 단어의 도메인은 영문약어와 분류어가 같은 자체 도메인, 원천 사전 단어는 도메인 분류명(DMN_CL_NM)
-        원천 사전은 출처당 수천 ~ 수만 건이라 화면 조회는 최대 1,000건
-        프로젝트 : 선택한 프로젝트(projectId)의 행 + 모든 프로젝트가 같이 보는 원천 사전(PROJECT_ID NULL)
+        출처별로 거르는 조건이 다르다 (모두 T_STD_*)
+          JAS     : 선택한 프로젝트(projectId)의 자체 표준
+          그 밖   : 모든 프로젝트가 같이 보는 공통 표준 (PROJECT_ID NULL 또는 이 프로젝트 전용 적재, 사용 중인 행)
+          CMN     : 공통 표준 전체 (공통표준 조회 화면)
+          전체    : 둘을 합친다 (공통 표준은 차수 관리를 하지 않아 STD_ORDR 는 비운다)
+        도메인은 용어의 DMN_ID 로 조인한다
+        자체 표준 단어의 도메인은 영문약어와 분류어가 같은 자체 도메인, 공통 표준 단어는 도메인 분류명(DMN_CL_NM)
+        공통 표준은 출처당 수천 ~ 수만 건이라 화면 조회는 최대 1,000건
     -->
 
     <sql id="srcSeName">
@@ -26,54 +31,103 @@
         AND (${alias}.PROJECT_ID = #{projectId}::INTEGER OR ${alias}.PROJECT_ID IS NULL)
     </sql>
 
-    <sql id="srcSeWhere">
-        <if test="srcSe != null and srcSe != ''">
+    <sql id="jasWhere">
+        ${alias}.SRC_SE = 'JAS'
+        AND ${alias}.USE_YN = 'Y'
+        AND ${alias}.PROJECT_ID = #{projectId}::INTEGER
+    </sql>
+
+    <sql id="cmnWhere">
+        ${alias}.SRC_SE &lt;&gt; 'JAS'
+        AND ${alias}.USE_YN = 'Y'
+        AND (${alias}.PROJECT_ID IS NULL OR ${alias}.PROJECT_ID = #{projectId}::INTEGER)
+        <if test="srcSe != null and srcSe != '' and srcSe != 'CMN'">
             AND ${alias}.SRC_SE = #{srcSe}
         </if>
     </sql>
 
     <select id="getWordList" resultType="BaseMap">
-        /* getWordList : 표준단어 목록 */
+        /* getWordList : 표준단어 목록 (자체 표준 + 공통 표준) */
         SELECT
-            W.WORD_ID
-            , W.SRC_SE
-            , <include refid="srcSeName"><property name="alias" value="W"/></include>
-            , W.WORD_NM
-            , W.ENG_NM
-            , W.ENG_ABBR_NM
-            , COALESCE(W.WORD_SE, '명사') AS WORD_SE
-            , W.FRM_WORD_YN
-            , D.DMN_ABBR
-            , COALESCE(D.DMN_NM, W.DMN_CL_NM) AS DMN_NM
-            , W.WORD_DC
-            , COALESCE(W.STTS_CD, 'USE') AS STTS_CD
-            , W.RPLC_WORD_ID
-            , R.WORD_NM AS RPLC_WORD_NM
-            , R.ENG_ABBR_NM AS RPLC_ENG_ABBR_NM
-            , TO_CHAR(W.RPLC_DT, 'YYYY-MM-DD') AS RPLC_DT
-            , COALESCE(U.USER_NM, W.CREATR_ID) AS CREATR_NM
-            , TO_CHAR(W.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
-        FROM
-            T_STD_WORD W
-            LEFT JOIN T_STD_DOMAIN D ON W.SRC_SE = 'JAS' AND D.SRC_SE = 'JAS' AND D.PROJECT_ID = W.PROJECT_ID AND D.USE_YN = 'Y' AND D.DMN_ABBR = W.ENG_ABBR_NM
-            LEFT JOIN T_STD_WORD R ON R.WORD_ID = W.RPLC_WORD_ID
-            LEFT JOIN T_USER U ON U.USER_ID = W.CREATR_ID
+            X.*
+            , <include refid="srcSeName"><property name="alias" value="X"/></include>
+        FROM (
+            <if test="srcSe == null or srcSe == '' or srcSe == 'JAS'">
+            SELECT
+                W.WORD_ID
+                , W.SRC_SE
+                , NULL::INTEGER AS STD_ORDR
+                , W.WORD_NM
+                , W.ENG_NM
+                , W.ENG_ABBR_NM
+                , COALESCE(W.WORD_SE, '명사') AS WORD_SE
+                , W.FRM_WORD_YN
+                , D.DMN_ABBR::VARCHAR AS DMN_ABBR
+                , COALESCE(D.DMN_NM, W.DMN_CL_NM)::VARCHAR AS DMN_NM
+                , D.DATA_LEN
+                , D.DATA_SCALE
+                , W.WORD_DC
+                , COALESCE(W.STTS_CD, 'USE')::VARCHAR AS STTS_CD
+                , W.RPLC_WORD_ID
+                , R.WORD_NM AS RPLC_WORD_NM
+                , R.ENG_ABBR_NM AS RPLC_ENG_ABBR_NM
+                , TO_CHAR(W.RPLC_DT, 'YYYY-MM-DD') AS RPLC_DT
+                , COALESCE(U.USER_NM, W.CREATR_ID)::VARCHAR AS CREATR_NM
+                , TO_CHAR(W.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+            FROM
+                T_STD_WORD W
+                LEFT JOIN T_STD_DOMAIN D ON D.SRC_SE = 'JAS' AND D.PROJECT_ID = W.PROJECT_ID AND D.USE_YN = 'Y' AND D.DMN_ABBR = W.ENG_ABBR_NM
+                LEFT JOIN T_STD_WORD R ON R.WORD_ID = W.RPLC_WORD_ID
+                LEFT JOIN T_USER U ON U.USER_ID = W.CREATR_ID
+            WHERE
+                <include refid="jasWhere"><property name="alias" value="W"/></include>
+            </if>
+            <if test="srcSe == null or srcSe == ''">
+            UNION ALL
+            </if>
+            <if test="srcSe != 'JAS'">
+            SELECT
+                C.WORD_ID
+                , C.SRC_SE
+                , NULL::INTEGER AS STD_ORDR
+                , C.WORD_NM
+                , C.ENG_NM
+                , C.ENG_ABBR_NM
+                , COALESCE(C.WORD_SE, '명사') AS WORD_SE
+                , C.FRM_WORD_YN
+                , NULL::VARCHAR AS DMN_ABBR
+                , C.DMN_CL_NM::VARCHAR AS DMN_NM
+                , NULL::INTEGER AS DATA_LEN
+                , NULL::INTEGER AS DATA_SCALE
+                , C.WORD_DC
+                , COALESCE(C.STTS_CD, 'USE')::VARCHAR AS STTS_CD
+                , NULL::VARCHAR AS RPLC_WORD_ID
+                , NULL::VARCHAR AS RPLC_WORD_NM
+                , NULL::VARCHAR AS RPLC_ENG_ABBR_NM
+                , NULL::TEXT AS RPLC_DT
+                , COALESCE(U.USER_NM, C.CREATR_ID)::VARCHAR AS CREATR_NM
+                , TO_CHAR(C.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+            FROM
+                T_STD_WORD C
+                LEFT JOIN T_USER U ON U.USER_ID = C.CREATR_ID
+            WHERE
+                <include refid="cmnWhere"><property name="alias" value="C"/></include>
+            </if>
+        ) X
         WHERE
-            W.USE_YN = 'Y'
-            <include refid="projectWhere"><property name="alias" value="W"/></include>
-            <include refid="srcSeWhere"><property name="alias" value="W"/></include>
+            1 = 1
             <if test="sttsCd != null and sttsCd != ''">
-                AND COALESCE(W.STTS_CD, 'USE') = #{sttsCd}
+                AND X.STTS_CD = #{sttsCd}
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    W.WORD_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(W.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
-                    OR UPPER(W.ENG_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    X.WORD_NM LIKE '%' || #{keyword} || '%'
+                    OR UPPER(X.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    OR UPPER(X.ENG_NM) LIKE '%' || UPPER(#{keyword}) || '%'
                 )
             </if>
         ORDER BY
-            W.WORD_NM, W.SRC_SE
+            X.WORD_NM, X.SRC_SE
         LIMIT 1000
     </select>
 
@@ -109,80 +163,157 @@
     </select>
 
     <select id="getTermList" resultType="BaseMap">
-        /* getTermList : 표준용어 목록 (구성 단어 · 도메인 매핑) */
+        /* getTermList : 표준용어 목록 (자체 표준 + 공통 표준, 구성 단어 · 도메인 매핑) */
         SELECT
-            T.TERM_ID
-            , T.SRC_SE
-            , <include refid="srcSeName"><property name="alias" value="T"/></include>
-            , T.TERM_NM
-            , T.ENG_ABBR_NM
-            , T.TERM_DC
-            , T.CMPS_WORD_NM
-            , T.PRVC_YN
-            , T.ENCPT_YN
-            , T.DMN_ID
-            , D.DMN_NM
-            , D.DMN_ABBR
-            , D.DATA_TYPE
-            , COALESCE(T.STTS_CD, 'USE') AS STTS_CD
-            , COALESCE(U.USER_NM, T.CREATR_ID) AS CREATR_NM
-            , TO_CHAR(T.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
-        FROM
-            T_STD_TERM T
-            LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
-            LEFT JOIN T_USER U ON U.USER_ID = T.CREATR_ID
+            X.*
+            , <include refid="srcSeName"><property name="alias" value="X"/></include>
+        FROM (
+            <if test="srcSe == null or srcSe == '' or srcSe == 'JAS'">
+            SELECT
+                T.TERM_ID
+                , T.SRC_SE
+                , NULL::INTEGER AS STD_ORDR
+                , T.TERM_NM
+                , T.ENG_ABBR_NM
+                , T.TERM_DC
+                , T.CMPS_WORD_NM
+                , T.PRVC_YN
+                , T.ENCPT_YN
+                , T.DMN_ID
+                , D.DMN_NM
+                , D.DMN_CL_NM::VARCHAR AS DMN_CL_NM
+                , D.DMN_ABBR::VARCHAR AS DMN_ABBR
+                , D.DATA_TYPE
+                , D.DATA_LEN
+                , D.DATA_SCALE
+                , COALESCE(T.STTS_CD, 'USE')::VARCHAR AS STTS_CD
+                , COALESCE(U.USER_NM, T.CREATR_ID)::VARCHAR AS CREATR_NM
+                , TO_CHAR(T.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+            FROM
+                T_STD_TERM T
+                LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
+                LEFT JOIN T_USER U ON U.USER_ID = T.CREATR_ID
+            WHERE
+                <include refid="jasWhere"><property name="alias" value="T"/></include>
+            </if>
+            <if test="srcSe == null or srcSe == ''">
+            UNION ALL
+            </if>
+            <if test="srcSe != 'JAS'">
+            SELECT
+                C.TERM_ID
+                , C.SRC_SE
+                , NULL::INTEGER AS STD_ORDR
+                , C.TERM_NM
+                , C.ENG_ABBR_NM
+                , C.TERM_DC
+                , C.CMPS_WORD_NM
+                , C.PRVC_YN
+                , C.ENCPT_YN
+                , C.DMN_ID
+                , D.DMN_NM
+                , D.DMN_CL_NM::VARCHAR AS DMN_CL_NM
+                , D.DMN_ABBR::VARCHAR AS DMN_ABBR
+                , D.DATA_TYPE
+                , D.DATA_LEN
+                , D.DATA_SCALE
+                , COALESCE(C.STTS_CD, 'USE')::VARCHAR AS STTS_CD
+                , COALESCE(U.USER_NM, C.CREATR_ID)::VARCHAR AS CREATR_NM
+                , TO_CHAR(C.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+            FROM
+                T_STD_TERM C
+                LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = C.DMN_ID
+                LEFT JOIN T_USER U ON U.USER_ID = C.CREATR_ID
+            WHERE
+                <include refid="cmnWhere"><property name="alias" value="C"/></include>
+            </if>
+        ) X
         WHERE
-            T.USE_YN = 'Y'
-            <include refid="projectWhere"><property name="alias" value="T"/></include>
-            <include refid="srcSeWhere"><property name="alias" value="T"/></include>
+            1 = 1
             <if test="dmnId != null and dmnId != ''">
-                AND T.DMN_ID = #{dmnId}
+                AND X.DMN_ID = #{dmnId}
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    T.TERM_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(T.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    X.TERM_NM LIKE '%' || #{keyword} || '%'
+                    OR UPPER(X.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
                 )
             </if>
         ORDER BY
-            T.TERM_NM, T.SRC_SE
+            X.TERM_NM, X.SRC_SE
         LIMIT 1000
     </select>
 
     <select id="getDomainList" resultType="BaseMap">
-        /* getDomainList : 도메인 목록 (사용 용어 수 포함) */
+        /* getDomainList : 도메인 목록 (자체 표준 + 공통 표준, 사용 용어 수 포함) */
         SELECT
-            D.DMN_ID
-            , D.SRC_SE
-            , <include refid="srcSeName"><property name="alias" value="D"/></include>
-            , D.DMN_NM
-            , D.DMN_ABBR
-            , D.DMN_GROUP_NM
-            , D.DATA_TYPE
-            , D.DATA_LEN
-            , D.DATA_SCALE
-            , D.DMN_DC
-            , COALESCE(C.TERM_CNT, 0) AS TERM_CNT
-            , COALESCE(U.USER_NM, D.CREATR_ID) AS CREATR_NM
-            , TO_CHAR(D.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
-        FROM
-            T_STD_DOMAIN D
-            LEFT JOIN (
-                SELECT DMN_ID, COUNT(*) AS TERM_CNT FROM T_STD_TERM WHERE USE_YN = 'Y' GROUP BY DMN_ID
-            ) C ON C.DMN_ID = D.DMN_ID
-            LEFT JOIN T_USER U ON U.USER_ID = D.CREATR_ID
+            X.*
+            , <include refid="srcSeName"><property name="alias" value="X"/></include>
+        FROM (
+            <if test="srcSe == null or srcSe == '' or srcSe == 'JAS'">
+            SELECT
+                D.DMN_ID
+                , D.SRC_SE
+                , NULL::INTEGER AS STD_ORDR
+                , D.DMN_NM
+                , D.DMN_CL_NM::VARCHAR AS DMN_CL_NM
+                , D.DMN_ABBR::VARCHAR AS DMN_ABBR
+                , D.DMN_GROUP_NM
+                , D.DATA_TYPE
+                , D.DATA_LEN
+                , D.DATA_SCALE
+                , D.DMN_DC
+                , COALESCE(C.TERM_CNT, 0) AS TERM_CNT
+                , COALESCE(U.USER_NM, D.CREATR_ID)::VARCHAR AS CREATR_NM
+                , TO_CHAR(D.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+            FROM
+                T_STD_DOMAIN D
+                LEFT JOIN (
+                    SELECT DMN_ID, COUNT(*) AS TERM_CNT FROM T_STD_TERM WHERE USE_YN = 'Y' GROUP BY DMN_ID
+                ) C ON C.DMN_ID = D.DMN_ID
+                LEFT JOIN T_USER U ON U.USER_ID = D.CREATR_ID
+            WHERE
+                <include refid="jasWhere"><property name="alias" value="D"/></include>
+            </if>
+            <if test="srcSe == null or srcSe == ''">
+            UNION ALL
+            </if>
+            <if test="srcSe != 'JAS'">
+            SELECT
+                D.DMN_ID
+                , D.SRC_SE
+                , NULL::INTEGER AS STD_ORDR
+                , D.DMN_NM
+                , D.DMN_CL_NM::VARCHAR AS DMN_CL_NM
+                , D.DMN_ABBR::VARCHAR AS DMN_ABBR
+                , D.DMN_GROUP_NM
+                , D.DATA_TYPE
+                , D.DATA_LEN
+                , D.DATA_SCALE
+                , D.DMN_DC
+                , COALESCE(C.TERM_CNT, 0) AS TERM_CNT
+                , COALESCE(U.USER_NM, D.CREATR_ID)::VARCHAR AS CREATR_NM
+                , TO_CHAR(D.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+            FROM
+                T_STD_DOMAIN D
+                LEFT JOIN (
+                    SELECT DMN_ID, COUNT(*) AS TERM_CNT FROM T_STD_TERM WHERE SRC_SE &lt;&gt; 'JAS' AND USE_YN = 'Y' GROUP BY DMN_ID
+                ) C ON C.DMN_ID = D.DMN_ID
+                LEFT JOIN T_USER U ON U.USER_ID = D.CREATR_ID
+            WHERE
+                <include refid="cmnWhere"><property name="alias" value="D"/></include>
+            </if>
+        ) X
         WHERE
-            D.USE_YN = 'Y'
-            <include refid="projectWhere"><property name="alias" value="D"/></include>
-            <include refid="srcSeWhere"><property name="alias" value="D"/></include>
+            1 = 1
             <if test="keyword != null and keyword != ''">
                 AND (
-                    D.DMN_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(D.DMN_ABBR) LIKE '%' || UPPER(#{keyword}) || '%'
+                    X.DMN_NM LIKE '%' || #{keyword} || '%'
+                    OR UPPER(X.DMN_ABBR) LIKE '%' || UPPER(#{keyword}) || '%'
                 )
             </if>
         ORDER BY
-            D.SRC_SE, D.DMN_NM
+            X.SRC_SE, X.DMN_NM
         LIMIT 1000
     </select>
 

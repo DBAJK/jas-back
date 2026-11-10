@@ -46,6 +46,7 @@
         SET
             STTS_CD = #{sttsCd}
             <if test="fileCnt != null">, FILE_CNT = #{fileCnt}::INTEGER</if>
+            <if test="failStep != null">, FAIL_STEP = #{failStep}</if>
             <if test="failRsn != null">, FAIL_RSN = #{failRsn}</if>
             <if test="sttsCd == 'DONE' or sttsCd == 'FAIL'">, END_DT = NOW()</if>
         WHERE
@@ -78,7 +79,7 @@
     <update id="failUnfinishedScans">
         /* failUnfinishedScans */
         UPDATE T_SEC_SCAN
-        SET STTS_CD = 'FAIL', FAIL_RSN = '서버가 다시 시작되어 점검이 중단되었습니다. 다시 점검해 주세요.', END_DT = NOW()
+        SET STTS_CD = 'FAIL', FAIL_STEP = 'RESTART', FAIL_RSN = '서버가 다시 시작되어 점검이 중단되었습니다. 다시 점검해 주세요.', END_DT = NOW()
         WHERE STTS_CD IN ('WAIT', 'RUNNING')
     </update>
 
@@ -86,7 +87,7 @@
         /* getScanList : 최근 점검 결과 */
         SELECT
             S.SCAN_SN, S.PROJECT_ID, P.PROJECT_NM, S.SCAN_NM, S.FILE_NM, S.FILE_EXTS, S.STTS_CD
-            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_RSN
+            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_STEP, S.FAIL_RSN
             , TO_CHAR(S.CRT_DT, 'YYYY-MM-DD HH24:MI:SS') AS CRT_DT
             , TO_CHAR(S.END_DT, 'YYYY-MM-DD HH24:MI:SS') AS END_DT
             , COALESCE(U.USER_NM, S.CREATR_ID) AS CREATR_NM
@@ -105,7 +106,7 @@
         /* getScan */
         SELECT
             S.SCAN_SN, S.PROJECT_ID, P.PROJECT_NM, S.SCAN_NM, S.FILE_NM, S.FILE_EXTS, S.STTS_CD
-            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_RSN
+            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_STEP, S.FAIL_RSN
             , TO_CHAR(S.CRT_DT, 'YYYY-MM-DD HH24:MI:SS') AS CRT_DT
             , TO_CHAR(S.END_DT, 'YYYY-MM-DD HH24:MI:SS') AS END_DT
         FROM

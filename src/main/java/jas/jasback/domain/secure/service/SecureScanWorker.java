@@ -32,6 +32,8 @@ import java.util.zip.ZipFile;
  *   - 같은 프로젝트에서 오탐으로 등록한 (룰 · 파일 · 줄 내용) 은 자동으로 오탐 처리
  *   - 탐지는 점검당 최대 10만 건까지 저장
  *   - 파일명 인코딩은 UTF-8 → 안 되면 MS949 (윈도우 압축) 로 다시 연다
+ *   - 실패하면 실패 단계(FAIL_STEP)와 사유(FAIL_RSN)를 남긴다 (jas-back sql/07_sec_fail_step.sql)
+ *       READY 점검 준비 → RULE 룰 불러오기 → UNZIP 압축 해제 → SCAN 룰 점검 → SAVE 결과 저장
  */
 @Slf4j
 @Component
@@ -63,22 +65,34 @@ public class SecureScanWorker {
     @Async("secureScanExecutor")
     public void run(long scanSn, Integer projectId, Path zipPath, Set<String> exts) {
         BaseMap key = new BaseMap().set("scanSn", scanSn);
+        Step step = new Step();
         try {
             secureDao.updateScanStatus(new BaseMap().set("scanSn", scanSn).set("sttsCd", "RUNNING"));
-
-            List<Rule> rules = loadRules(exts);
             Set<String> fpKeys = new HashSet<>(secureDao.getFpKeyList(new BaseMap().set("projectId", projectId)));
-            int fileCnt = scanZip(scanSn, zipPath, exts, rules, fpKeys);
 
+            step.cur = "RULE";
+            List<Rule> rules = loadRules(exts);
+
+            int fileCnt = scanZip(scanSn, zipPath, exts, rules, fpKeys, step);
+
+            step.cur = "SAVE";
             secureDao.updateScanCount(key);
             secureDao.updateScanStatus(new BaseMap().set("scanSn", scanSn).set("sttsCd", "DONE").set("fileCnt", fileCnt));
-        } catch (ZipException | IllegalArgumentException e) {
-            fail(scanSn, "압축 해제 실패 : ZIP 파일이 아니거나 손상되었습니다. (" + e.getMessage() + ")");
+        } catch (ZipException e) {
+            fail(scanSn, "UNZIP", "압축 해제 실패 : ZIP 파일이 아니거나 손상되었습니다. (" + message(e) + ")");
         } catch (ScanLimitException e) {
-            fail(scanSn, e.getMessage());
+            fail(scanSn, step.cur, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            // 압축 해제 중이면 파일 이름을 못 읽은 것, 아니면 점검 로직 오류 (예: 경로 처리)
+            if ("UNZIP".equals(step.cur)) {
+                fail(scanSn, "UNZIP", "압축 해제 실패 : ZIP 안 파일 이름을 읽을 수 없습니다. (" + message(e) + ")");
+            } else {
+                log.error("[secure] 점검 실패 {} ({})", scanSn, step.cur, e);
+                fail(scanSn, step.cur, message(e));
+            }
         } catch (Exception e) {
-            log.error("[secure] 점검 실패 {}", scanSn, e);
-            fail(scanSn, "점검 중 오류가 발생했습니다 : " + e.getMessage());
+            log.error("[secure] 점검 실패 {} ({})", scanSn, step.cur, e);
+            fail(scanSn, step.cur, message(e));
         } finally {
             try {
                 Files.deleteIfExists(zipPath);
@@ -88,10 +102,10 @@ public class SecureScanWorker {
         }
     }
 
-    private void fail(long scanSn, String reason) {
+    private void fail(long scanSn, String step, String reason) {
         try {
             secureDao.updateScanCount(new BaseMap().set("scanSn", scanSn));
-            secureDao.updateScanStatus(new BaseMap().set("scanSn", scanSn).set("sttsCd", "FAIL")
+            secureDao.updateScanStatus(new BaseMap().set("scanSn", scanSn).set("sttsCd", "FAIL").set("failStep", step)
                     .set("failRsn", reason.length() > 1000 ? reason.substring(0, 1000) : reason));
         } catch (Exception e) {
             log.error("[secure] 실패 상태 저장 실패 {}", scanSn, e);
@@ -116,15 +130,22 @@ public class SecureScanWorker {
         return rules;
     }
 
-    private int scanZip(long scanSn, Path zipPath, Set<String> exts, List<Rule> rules, Set<String> fpKeys) throws IOException {
+    /** 예외 메시지가 없으면 예외 이름 */
+    private static String message(Exception e) {
+        return e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
+    }
+
+    private int scanZip(long scanSn, Path zipPath, Set<String> exts, List<Rule> rules, Set<String> fpKeys, Step step) throws IOException {
+        step.cur = "UNZIP";
         ZipFile zip = openZip(zipPath);
         try (zip) {
-            ScanState state = new ScanState(scanSn);
+            ScanState state = new ScanState(scanSn, step);
             int entryCnt = 0;
             long totalBytes = 0;
 
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
+                step.cur = "UNZIP";
                 ZipEntry entry = entries.nextElement();
                 if (++entryCnt > MAX_ENTRIES) {
                     throw new ScanLimitException("ZIP 안 파일이 " + MAX_ENTRIES + "개를 넘어 점검을 중단했습니다.");
@@ -135,6 +156,7 @@ public class SecureScanWorker {
                 if (!exts.contains(ext) || path.contains("__MACOSX/")) continue;
                 if (entry.getSize() > MAX_ENTRY_BYTES) continue;
 
+                step.cur = "SCAN";
                 List<Rule> fileRules = rules.stream().filter(r -> r.exts.contains(ext)).toList();
                 long read = scanEntry(zip, entry, path, fileRules, fpKeys, state);
                 totalBytes += read;
@@ -143,6 +165,7 @@ public class SecureScanWorker {
                 }
                 state.fileCnt++;
             }
+            step.cur = "SCAN";
             state.flush();
             return state.fileCnt;
         }
@@ -229,18 +252,25 @@ public class SecureScanWorker {
         return value == null ? "" : value.toString().trim();
     }
 
+    /** 지금 진행 중인 단계 (실패하면 이 값이 실패 단계가 된다) */
+    private static final class Step {
+        String cur = "READY";
+    }
+
     private record Rule(String id, String actionSe, boolean mask, Pattern pattern, Set<String> exts) {
     }
 
     /** 탐지를 모아 500건씩 저장 */
     private class ScanState {
         final long scanSn;
+        final Step step;
         final List<BaseMap> buffer = new ArrayList<>();
         int findingSn = 0;
         int fileCnt = 0;
 
-        ScanState(long scanSn) {
+        ScanState(long scanSn, Step step) {
             this.scanSn = scanSn;
+            this.step = step;
         }
 
         void add(BaseMap finding) {
@@ -251,8 +281,11 @@ public class SecureScanWorker {
 
         void flush() {
             if (buffer.isEmpty()) return;
+            String prev = step.cur;
+            step.cur = "SAVE";
             secureDao.insertFindingList(new ArrayList<>(buffer));
             buffer.clear();
+            step.cur = prev;
         }
     }
 
