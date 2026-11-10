@@ -289,4 +289,24 @@
             AND DEL_YN = 'N'
     </update>
 
+    <select id="countMenuAuth" resultType="int">
+        /* countMenuAuth : 사용자가 화면(menuUrls) 중 하나에서 authCd(C/R/U/D) 권한을 가졌는지 (utilMenuAuth) */
+        SELECT COUNT(*)
+        FROM T_MENU M
+            JOIN T_USER U
+                ON U.USER_ID = #{userId}
+            JOIN T_MENU_AUTH A
+                ON A.AUTH_ID = U.AUTH_ID
+                AND A.MENU_ID = M.MENU_ID
+        WHERE M.DEL_YN = 'N'
+            AND M.USE_YN = 'Y'
+            AND M.MENU_URL IN <foreach collection="menuUrls" item="url" open="(" separator="," close=")">#{url}</foreach>
+            AND <choose>
+                <when test='authCd == "C"'>A.C_YN = 'Y'</when>
+                <when test='authCd == "U"'>A.U_YN = 'Y'</when>
+                <when test='authCd == "D"'>A.D_YN = 'Y'</when>
+                <otherwise>A.R_YN = 'Y'</otherwise>
+            </choose>
+    </select>
+
 </mapper>
