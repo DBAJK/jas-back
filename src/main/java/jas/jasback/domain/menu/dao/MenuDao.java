@@ -36,4 +36,6 @@ public interface MenuDao {
     int resequenceMenuOrd(BaseMap body);
 
     int deleteMenu(BaseMap body);
+
+    int countMenuAuth(BaseMap body);
 }
