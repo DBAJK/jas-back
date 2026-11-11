@@ -26,9 +26,11 @@ import java.util.Set;
  *   충돌은 resolutions 로 풀고, 풀리지 않은 충돌이 남아 있으면 결과 스냅샷을 만들지 않는다.
  *     id → "OURS" / "THEIRS" : 그 쪽 내용 그대로
  *     id → 테이블 객체(Map)   : 화면에서 양쪽 컬럼을 골라 합치거나 직접 고친 결과 그대로 (테이블 충돌만)
+ *     id → 주제 영역 객체(Map) : 화면에서 이름 / 색을 골라 합치거나 직접 고친 결과 그대로 (주제 영역 충돌만)
+ *   주제 영역 충돌 단위 : 이름 / 색을 양쪽이 다르게 바꿨으면 그 주제 영역이 충돌 (위치 / 크기는 충돌이 아니다)
  *
  * 충돌로 보지 않는 것 (화면 배치)
- *   - 테이블 위치, 관계선 연결점(좌/우), 주제 영역 전체 : 양쪽이 달라도 현재 브랜치(ours) 쪽을 따른다.
+ *   - 테이블 위치, 관계선 연결점(좌/우), 주제 영역의 위치 / 크기 : 양쪽이 달라도 현재 브랜치(ours) 쪽을 따른다.
  *     단, ours 가 안 건드렸으면 theirs 의 변경을 가져온다. 자동 정렬로 위치가 모두 바뀌어도 충돌이 쏟아지지 않게 하려는 것이다.
  *
  * 머지 뒤 정리 : 합쳐진 결과에서 앞뒤가 맞지 않는 관계(없는 테이블 · 컬럼을 가리키는 관계)는 빼고 경고로 알린다.
@@ -37,13 +39,20 @@ final class ErdMerger {
     private ErdMerger() {
     }
 
-    record Result(Map<String, Object> snapshot, List<BaseMap> conflicts, List<String> warnings) {
+    // positionDiffs = 양쪽이 같은 테이블을 서로 다른 곳으로 옮긴 경우 (화면이 양쪽 위치를 보여 주고 어느 쪽을 따를지 고르게 한다)
+    //   [{ tableId, name, ours : {posX, posY}, theirs : {posX, posY} }]  결과에 들어간 위치는 ours 쪽이다
+    // subjectDiffs  = 양쪽이 같은 주제 영역의 위치 / 크기를 서로 다르게 바꾼 경우. 결과에 들어간 것은 ours 쪽이다
+    //   [{ subjectId, name, ours : {posX, posY, width, height}, theirs : {...} }]
+    record Result(Map<String, Object> snapshot, List<BaseMap> conflicts, List<String> warnings,
+                  List<BaseMap> positionDiffs, List<BaseMap> subjectDiffs) {
     }
 
     @SuppressWarnings("unchecked")
     static Result merge(Map<String, Object> base, Map<String, Object> ours, Map<String, Object> theirs, Map<String, Object> resolutions) {
         List<BaseMap> conflicts = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        List<BaseMap> positionDiffs = new ArrayList<>();
+        List<BaseMap> subjectDiffs = new ArrayList<>();
 
         // ───────── 테이블 ─────────
         Map<String, Map<String, Object>> baseTables = index(list(base, "tables"), "tableId");
@@ -86,6 +95,18 @@ final class ErdMerger {
             merged.put("posY", number(layoutFrom.get("posY")));
             merged.put("subjectId", null);   // 어느 영역 안에 있는지는 화면이 위치로 다시 정한다
             mergedTables.put(id, merged);
+
+            // 양쪽이 모두 base 에서 위치를 옮겼고 서로 다른 곳이면 어느 쪽 위치를 따를지 사용자가 정하도록 알린다
+            if (o != null && t != null) {
+                Map<String, Object> lb = tableLayout(b);
+                Map<String, Object> lo = tableLayout(o);
+                Map<String, Object> lt = tableLayout(t);
+                boolean oursMoved = b == null || !Objects.equals(lb, lo);
+                boolean theirsMoved = b == null || !Objects.equals(lb, lt);
+                if (oursMoved && theirsMoved && !Objects.equals(lo, lt)) {
+                    positionDiffs.add(new BaseMap().set("tableId", id).set("name", text(merged.get("tableNm"))).set("ours", lo).set("theirs", lt));
+                }
+            }
         }
 
         // ───────── 관계 ─────────
@@ -132,23 +153,66 @@ final class ErdMerger {
             mergedRelations.put(id, merged);
         }
 
-        // ───────── 주제 영역 (배치 정보라서 충돌 없이 ours 우선) ─────────
+        // ───────── 주제 영역 (이름 / 색은 충돌 대상, 위치 / 크기는 배치 정보라서 충돌 없이 ours 우선) ─────────
         Map<String, Map<String, Object>> baseSubjects = index(list(base, "subjects"), "subjectId");
         Map<String, Map<String, Object>> oursSubjects = index(list(ours, "subjects"), "subjectId");
         Map<String, Map<String, Object>> theirsSubjects = index(list(theirs, "subjects"), "subjectId");
 
         List<Map<String, Object>> mergedSubjects = new ArrayList<>();
         for (String id : union(oursSubjects, theirsSubjects)) {
-            Object sb = subjectContent(baseSubjects.get(id));
-            Object so = subjectContent(oursSubjects.get(id));
-            Map<String, Object> chosen = Objects.equals(so, sb) ? theirsSubjects.get(id) : oursSubjects.get(id);   // ours 가 안 건드렸으면 theirs
-            if (chosen != null) {
-                mergedSubjects.add(new LinkedHashMap<>(chosen));
+            Map<String, Object> b = baseSubjects.get(id);
+            Map<String, Object> o = oursSubjects.get(id);
+            Map<String, Object> t = theirsSubjects.get(id);
+
+            // 한쪽이 지운 주제 영역 : 지운 쪽이 안 건드렸으면 다른 쪽을, 아니면 ours 를 따른다 (충돌로 묻지 않는다)
+            if (o == null || t == null) {
+                Map<String, Object> chosen = Objects.equals(subjectFull(o), subjectFull(b)) ? t : o;
+                if (chosen != null) {
+                    mergedSubjects.add(new LinkedHashMap<>(chosen));
+                }
+                continue;
+            }
+
+            // 이름 / 색 : 양쪽이 다르게 바꿨으면 충돌
+            Object cb = subjectContent(b);
+            Object co = subjectContent(o);
+            Object ct = subjectContent(t);
+            Map<String, Object> source;
+            if (Objects.equals(co, ct)) {
+                source = o;
+            } else if (Objects.equals(cb, co)) {
+                source = t;
+            } else if (Objects.equals(cb, ct)) {
+                source = o;
+            } else {
+                Object resolution = resolutions.get(id);
+                if (resolution == null) {
+                    conflicts.add(conflict("SUBJECT", id, subjectName(o, t, b), state(b, o), state(b, t),
+                            subjectView(b), subjectView(o), subjectView(t), o, t));
+                    continue;
+                }
+                source = resolution instanceof Map<?, ?> custom ? customSubject(id, custom) : "THEIRS".equals(String.valueOf(resolution)) ? t : o;
+            }
+
+            // 위치 / 크기 : ours 가 안 건드렸으면 theirs 의 변경을, 아니면 ours 를 따른다
+            Map<String, Object> layoutFrom = layoutSource(b, o, t, ErdMerger::subjectLayout);
+            Map<String, Object> merged = new LinkedHashMap<>(source);
+            merged.putAll(layoutFrom);
+            mergedSubjects.add(merged);
+
+            // 위치 / 크기를 양쪽이 모두 바꿨고 서로 다르면 어느 쪽을 따를지 사용자가 정하도록 알린다
+            Map<String, Object> lb = subjectLayout(b);
+            Map<String, Object> lo = subjectLayout(o);
+            Map<String, Object> lt = subjectLayout(t);
+            boolean oursMoved = b == null || !Objects.equals(lb, lo);
+            boolean theirsMoved = b == null || !Objects.equals(lb, lt);
+            if (oursMoved && theirsMoved && !Objects.equals(lo, lt)) {
+                subjectDiffs.add(new BaseMap().set("subjectId", id).set("name", text(merged.get("subjectNm"))).set("ours", lo).set("theirs", lt));
             }
         }
 
         if (!conflicts.isEmpty()) {
-            return new Result(null, conflicts, warnings);
+            return new Result(null, conflicts, warnings, positionDiffs, subjectDiffs);
         }
 
         // ───────── 정리 : 앞뒤가 맞지 않는 관계 빼기 ─────────
@@ -210,7 +274,65 @@ final class ErdMerger {
         snapshot.put("subjects", mergedSubjects);
         snapshot.put("tables", new ArrayList<>(mergedTables.values()));
         snapshot.put("relations", validRelations);
-        return new Result(snapshot, conflicts, warnings);
+        return new Result(snapshot, conflicts, warnings, positionDiffs, subjectDiffs);
+    }
+
+    // ───────── 두 커밋 비교 (머지와 달리 합치지 않고 무엇이 달라졌는지만 알려 준다) ─────────
+    //   [{ kind : TABLE / RELATION / SUBJECT, id, name, state : ADD / DELETE / MODIFY / MOVE, fromView, toView }]
+    //   MODIFY = 내용(이름 / 컬럼 / 관계 속성 / 주제 영역 이름 · 색)이 달라짐, MOVE = 위치 / 크기(관계선은 연결점)만 달라짐
+    //   fromView / toView 는 충돌 화면과 같은 형식({fields, itemsLabel, items}) 이고, 없던 / 지워진 쪽은 null
+    static List<BaseMap> diff(Map<String, Object> from, Map<String, Object> to) {
+        List<BaseMap> changes = new ArrayList<>();
+
+        Map<String, Map<String, Object>> fromTables = index(list(from, "tables"), "tableId");
+        Map<String, Map<String, Object>> toTables = index(list(to, "tables"), "tableId");
+        for (String id : union(toTables, fromTables)) {
+            Map<String, Object> f = fromTables.get(id);
+            Map<String, Object> t = toTables.get(id);
+            String state = diffState(f, t, tableContent(f), tableContent(t), tableLayout(f), tableLayout(t));
+            if (state != null) {
+                changes.add(change("TABLE", id, tableName(t, f), state, tableView(f), tableView(t)));
+            }
+        }
+
+        Map<String, Map<String, Object>> fromRelations = index(list(from, "relations"), "relId");
+        Map<String, Map<String, Object>> toRelations = index(list(to, "relations"), "relId");
+        for (String id : union(toRelations, fromRelations)) {
+            Map<String, Object> f = fromRelations.get(id);
+            Map<String, Object> t = toRelations.get(id);
+            String state = diffState(f, t, relationContent(f), relationContent(t), relationLayout(f), relationLayout(t));
+            if (state != null) {
+                changes.add(change("RELATION", id, relationName(t, f, null, toTables, fromTables, new HashMap<>()), state,
+                        relationView(f, fromTables), relationView(t, toTables)));
+            }
+        }
+
+        Map<String, Map<String, Object>> fromSubjects = index(list(from, "subjects"), "subjectId");
+        Map<String, Map<String, Object>> toSubjects = index(list(to, "subjects"), "subjectId");
+        for (String id : union(toSubjects, fromSubjects)) {
+            Map<String, Object> f = fromSubjects.get(id);
+            Map<String, Object> t = toSubjects.get(id);
+            String state = diffState(f, t, subjectContent(f), subjectContent(t), subjectLayout(f), subjectLayout(t));
+            if (state != null) {
+                changes.add(change("SUBJECT", id, subjectName(t, f, null), state, subjectView(f), subjectView(t)));
+            }
+        }
+        return changes;
+    }
+
+    // 한 항목의 변화 : 없다가 생기면 ADD, 있다가 없어지면 DELETE, 내용이 다르면 MODIFY, 배치만 다르면 MOVE, 같으면 null
+    private static String diffState(Map<String, Object> f, Map<String, Object> t, Object fc, Object tc, Object fl, Object tl) {
+        if (f == null && t == null) return null;
+        if (f == null) return "ADD";
+        if (t == null) return "DELETE";
+        if (!Objects.equals(fc, tc)) return "MODIFY";
+        if (!Objects.equals(fl, tl)) return "MOVE";
+        return null;
+    }
+
+    private static BaseMap change(String kind, String id, String name, String state, BaseMap fromView, BaseMap toView) {
+        return new BaseMap().set("kind", kind).set("id", id).set("name", name).set("state", state)
+                .set("fromView", fromView).set("toView", toView);
     }
 
     // ───────── 비교용 값 (같은지만 보면 되므로 비교할 항목만 골라 정규화한다) ─────────
@@ -249,13 +371,56 @@ final class ErdMerger {
         return content;
     }
 
-    private static Object subjectContent(Map<String, Object> subject) {
+    // 주제 영역 충돌 대상 : 이름 / 색
+    private static Map<String, Object> subjectContent(Map<String, Object> subject) {
         if (subject == null) return null;
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("subjectNm", text(subject.get("subjectNm")));
         content.put("color", text(subject.get("color")));
-        for (String key : new String[]{"posX", "posY", "width", "height"}) content.put(key, number(subject.get(key)));
         return content;
+    }
+
+    // 주제 영역의 위치 / 크기
+    private static Map<String, Object> subjectLayout(Map<String, Object> subject) {
+        if (subject == null) return null;
+        Map<String, Object> layout = new LinkedHashMap<>();
+        for (String key : new String[]{"posX", "posY", "width", "height"}) layout.put(key, number(subject.get(key)));
+        return layout;
+    }
+
+    // 이름 / 색 / 위치 / 크기 전부 (한쪽이 지운 주제 영역을 판단할 때)
+    private static Map<String, Object> subjectFull(Map<String, Object> subject) {
+        if (subject == null) return null;
+        Map<String, Object> full = new LinkedHashMap<>(subjectContent(subject));
+        full.putAll(subjectLayout(subject));
+        return full;
+    }
+
+    private static String subjectName(Map<String, Object> o, Map<String, Object> t, Map<String, Object> b) {
+        for (Map<String, Object> subject : java.util.Arrays.asList(o, t, b)) {
+            if (subject != null && !text(subject.get("subjectNm")).isEmpty()) return text(subject.get("subjectNm"));
+        }
+        return "(이름 없음)";
+    }
+
+    // 충돌 화면용 내용 : 이름 / 색 두 줄 (컬럼 같은 목록은 없다)
+    private static BaseMap subjectView(Map<String, Object> subject) {
+        if (subject == null) return null;
+        List<BaseMap> fields = new ArrayList<>();
+        fields.add(field("이름", text(subject.get("subjectNm"))));
+        fields.add(field("색", text(subject.get("color"))));
+        return new BaseMap().set("fields", fields).set("itemsLabel", null).set("items", new ArrayList<BaseMap>());
+    }
+
+    // 화면에서 직접 만든 주제 영역 : id 는 충돌 id 로 고정하고 이름 / 색만 받는다
+    private static Map<String, Object> customSubject(String id, Map<?, ?> custom) {
+        Map<String, Object> subject = new LinkedHashMap<>();
+        custom.forEach((key, value) -> subject.put(String.valueOf(key), value));
+        subject.put("subjectId", id);
+        if (text(subject.get("subjectNm")).isEmpty()) {
+            throw new IllegalArgumentException("주제 영역 이름을 입력해 주세요.");
+        }
+        return subject;
     }
 
     private static Map<String, Object> tableLayout(Map<String, Object> table) {

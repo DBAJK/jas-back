@@ -35,6 +35,12 @@ public class ErdController {
         return erdService.getErdHistory(body);
     }
 
+    // 두 커밋(fromId 이전 → toId 이후)의 차이 : 달라진 테이블 / 관계 / 주제 영역 목록
+    @GetMapping("/history/compare")
+    public BaseMap compareErd(@QueryParam BaseMap body) {
+        return erdService.compareErd(body);
+    }
+
     // 커밋(commitId) 위치에서 새 브랜치 만들기
     @PostMapping("/branch")
     public BaseMap createBranch(@RequestBody BaseMap body) {

@@ -170,6 +170,7 @@ class ErdMergerTest {
         assertEquals(300.0, tables(result).get(0).get("posY"));
     }
 
+    @SuppressWarnings("unchecked")
     @Test
     void 양쪽이_위치를_다르게_옮겨도_충돌이_아니고_우리쪽을_따른다() {
         var base = graph(new ArrayList<>(), table("t1", "A", 0, 0, col("c1", "ID")));
@@ -181,6 +182,138 @@ class ErdMergerTest {
         assertTrue(result.conflicts().isEmpty());
         assertEquals(500.0, tables(result).get(0).get("posX"));
         assertEquals(0.0, tables(result).get(0).get("posY"));
+
+        // 양쪽이 다르게 옮긴 테이블은 화면이 고르도록 두 위치를 알려 준다
+        assertEquals(1, result.positionDiffs().size());
+        var diff = result.positionDiffs().get(0);
+        assertEquals("t1", diff.get("tableId"));
+        assertEquals(500.0, ((Map<String, Object>) diff.get("ours")).get("posX"));
+        assertEquals(900.0, ((Map<String, Object>) diff.get("theirs")).get("posY"));
+    }
+
+    @Test
+    void 충돌을_풀어도_양쪽이_위치를_다르게_옮겼으면_위치_선택을_알려_준다() {
+        var base = graph(new ArrayList<>(), table("t1", "A", 0, 0, col("c1", "ID"), col("c2", "NAME")));
+        var ours = graph(new ArrayList<>(), table("t1", "A", 500, 0, col("c1", "ID_OURS"), col("c2", "NAME")));
+        var theirs = graph(new ArrayList<>(), table("t1", "A", 0, 900, col("c1", "ID"), col("c2", "NAME_THEIRS")));
+
+        var unresolved = ErdMerger.merge(base, ours, theirs, Map.of());
+        assertEquals(1, unresolved.conflicts().size());
+        assertTrue(unresolved.positionDiffs().isEmpty());   // 충돌이 풀리기 전에는 결과가 없다
+
+        var resolved = ErdMerger.merge(base, ours, theirs, Map.of("t1", "THEIRS"));
+        assertEquals(1, resolved.positionDiffs().size());
+        assertEquals("t1", resolved.positionDiffs().get(0).get("tableId"));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void 두_커밋의_차이는_추가_삭제_수정_이동으로_나뉘어_나온다() {
+        var parentT1 = table("t1", "A", 0, 0, col("c1", "ID"), col("c2", "NAME"));
+        var parentT2 = table("t2", "B", 300, 0, col("c3", "ID"));
+        var parentT3 = table("t3", "C", 600, 0, col("c4", "ID"));
+        var from = graph(new ArrayList<>(), parentT1, parentT2, parentT3);
+
+        var to = graph(new ArrayList<>(),
+                table("t1", "A", 0, 0, col("c1", "ID"), col("c2", "NAME_NEW"), col("c5", "EMAIL")),   // 수정 (컬럼 변경 / 추가)
+                table("t2", "B", 900, 0, col("c3", "ID")),                                              // 위치만 이동
+                table("t4", "D", 0, 300, col("c6", "ID")));                                             // 추가 (t3 는 삭제)
+
+        var changes = ErdMerger.diff(from, to);
+
+        Map<String, String> states = new java.util.HashMap<>();
+        changes.forEach((c) -> states.put(String.valueOf(c.get("id")), String.valueOf(c.get("state"))));
+        assertEquals(Map.of("t1", "MODIFY", "t2", "MOVE", "t3", "DELETE", "t4", "ADD"), states);
+
+        var modified = changes.stream().filter((c) -> "t1".equals(c.get("id"))).findFirst().orElseThrow();
+        var fromItems = (List<Map<String, Object>>) ((Map<String, Object>) modified.get("fromView")).get("items");
+        var toItems = (List<Map<String, Object>>) ((Map<String, Object>) modified.get("toView")).get("items");
+        assertEquals(2, fromItems.size());
+        assertEquals(3, toItems.size());
+
+        var added = changes.stream().filter((c) -> "t4".equals(c.get("id"))).findFirst().orElseThrow();
+        assertNull(added.get("fromView"));
+        assertNotNull(added.get("toView"));
+        assertNull(changes.stream().filter((c) -> "t3".equals(c.get("id"))).findFirst().orElseThrow().get("toView"));
+
+        // 같은 커밋끼리는 차이가 없다
+        assertTrue(ErdMerger.diff(from, from).isEmpty());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void 주제영역을_양쪽이_다른_위치로_옮기면_어느_쪽을_따를지_알려_준다() {
+        var base = graph(new ArrayList<>());
+        var ours = graph(new ArrayList<>());
+        var theirs = graph(new ArrayList<>());
+        base.put("subjects", new ArrayList<>(List.of(subject("s1", "공통", 0, 0))));
+        ours.put("subjects", new ArrayList<>(List.of(subject("s1", "공통", 100, 0))));      // 위치만
+        theirs.put("subjects", new ArrayList<>(List.of(subject("s1", "공통", 0, 300))));    // 위치만
+
+        var result = ErdMerger.merge(base, ours, theirs, Map.of());
+
+        assertTrue(result.conflicts().isEmpty());   // 위치는 충돌이 아니다
+        assertEquals(1, result.subjectDiffs().size());
+        var diff = result.subjectDiffs().get(0);
+        assertEquals("s1", diff.get("subjectId"));
+        assertEquals(100.0, ((Map<String, Object>) diff.get("ours")).get("posX"));
+        assertEquals(300.0, ((Map<String, Object>) diff.get("theirs")).get("posY"));
+        assertEquals(100.0, ((List<Map<String, Object>>) result.snapshot().get("subjects")).get(0).get("posX"));   // 결과는 ours
+
+        // 한쪽만 옮겼으면 묻지 않고 옮긴 쪽을 따른다
+        theirs.put("subjects", new ArrayList<>(List.of(subject("s1", "공통", 0, 0))));
+        var oneSide = ErdMerger.merge(base, ours, theirs, Map.of());
+        assertTrue(oneSide.subjectDiffs().isEmpty());
+        assertEquals(100.0, ((List<Map<String, Object>>) oneSide.snapshot().get("subjects")).get(0).get("posX"));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void 주제영역의_이름을_양쪽이_다르게_바꾸면_충돌이고_고르거나_직접_정해서_풀_수_있다() {
+        var base = graph(new ArrayList<>());
+        var ours = graph(new ArrayList<>());
+        var theirs = graph(new ArrayList<>());
+        base.put("subjects", new ArrayList<>(List.of(subject("s1", "회원", 0, 0))));
+        ours.put("subjects", new ArrayList<>(List.of(subject("s1", "회원(내 것)", 0, 0))));
+        theirs.put("subjects", new ArrayList<>(List.of(subject("s1", "회원(상대 것)", 0, 0))));
+
+        var unresolved = ErdMerger.merge(base, ours, theirs, Map.of());
+        assertEquals(1, unresolved.conflicts().size());
+        var conflict = unresolved.conflicts().get(0);
+        assertEquals("SUBJECT", conflict.get("kind"));
+        assertEquals("s1", conflict.get("id"));
+        assertNotNull(conflict.get("oursView"));
+        assertNotNull(conflict.get("oursData"));
+        assertNull(unresolved.snapshot());
+
+        var pickTheirs = ErdMerger.merge(base, ours, theirs, Map.of("s1", "THEIRS"));
+        assertEquals("회원(상대 것)", ((List<Map<String, Object>>) pickTheirs.snapshot().get("subjects")).get(0).get("subjectNm"));
+
+        var custom = new LinkedHashMap<String, Object>((Map<String, Object>) conflict.get("oursData"));
+        custom.put("subjectNm", "회원/권한");
+        custom.put("color", "#4a89dc");
+        var merged = ErdMerger.merge(base, ours, theirs, Map.of("s1", custom));
+        var subject = ((List<Map<String, Object>>) merged.snapshot().get("subjects")).get(0);
+        assertEquals("회원/권한", subject.get("subjectNm"));
+        assertEquals("#4a89dc", subject.get("color"));
+
+        // 한쪽만 이름을 바꿨으면 충돌이 아니다
+        theirs.put("subjects", new ArrayList<>(List.of(subject("s1", "회원", 0, 0))));
+        var oneSide = ErdMerger.merge(base, ours, theirs, Map.of());
+        assertTrue(oneSide.conflicts().isEmpty());
+        assertEquals("회원(내 것)", ((List<Map<String, Object>>) oneSide.snapshot().get("subjects")).get(0).get("subjectNm"));
+    }
+
+    private static Map<String, Object> subject(String id, String name, double x, double y) {
+        Map<String, Object> subject = new LinkedHashMap<>();
+        subject.put("subjectId", id);
+        subject.put("subjectNm", name);
+        subject.put("color", "#8cc152");
+        subject.put("posX", x);
+        subject.put("posY", y);
+        subject.put("width", 800.0);
+        subject.put("height", 440.0);
+        return subject;
     }
 
     @Test
@@ -193,6 +326,7 @@ class ErdMergerTest {
 
         assertEquals(40.0, tables(result).get(0).get("posX"));
         assertEquals(60.0, tables(result).get(0).get("posY"));
+        assertTrue(result.positionDiffs().isEmpty());   // 한쪽만 옮겼으면 묻지 않는다
     }
 
     @Test

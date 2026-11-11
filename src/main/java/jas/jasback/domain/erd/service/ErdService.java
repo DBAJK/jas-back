@@ -158,6 +158,27 @@ public class ErdService {
                 .set("snapshot", readSnapshot(erdId, historyId));
     }
 
+    // 두 커밋(fromId → toId)을 비교해 달라진 테이블 / 관계 / 주제 영역을 알려 준다. DB 는 바꾸지 않는다
+    //   fromId 가 이전, toId 가 이후 (호출하는 쪽이 오래된 커밋을 fromId 로 준다)
+    public BaseMap compareErd(BaseMap body) {
+        BaseMap erd = erdDao.selectErdByProject(body);
+        String fromId = text(body.get("fromId"));
+        String toId = text(body.get("toId"));
+        if (erd == null || fromId == null || toId == null) {
+            throw new IllegalArgumentException("비교할 저장 이력을 찾을 수 없습니다.");
+        }
+
+        String erdId = String.valueOf(erd.get("erdId"));
+        Map<String, Object> from = readSnapshot(erdId, fromId);
+        Map<String, Object> to = readSnapshot(erdId, toId);
+        return new BaseMap()
+                .set("fromId", fromId)
+                .set("toId", toId)
+                .set("fromSnapshot", from)
+                .set("toSnapshot", to)
+                .set("changes", ErdMerger.diff(from, to));
+    }
+
     // ───────── 브랜치 ─────────
     // 커밋(commitId) 위치에서 새 브랜치를 만든다
     @Transactional
@@ -226,6 +247,7 @@ public class ErdService {
     //   alreadyMerged = 이미 현재 브랜치에 들어 있는 커밋
     //   conflicts     = 풀어야 할 충돌 (resolutions 로 id → OURS / THEIRS 를 주면 풀린다). 하나라도 남으면 snapshot 은 없다
     //   warnings      = 합친 결과에서 앞뒤가 맞지 않아 제외했거나 확인이 필요한 것
+    //   positionDiffs = 양쪽이 같은 테이블을 서로 다른 곳으로 옮긴 것 (화면이 두 위치를 보여 주고 고르게 한다)
     @Transactional   // main 브랜치가 아직 없는 이전 ERD 라면 resolveBranch 가 만들 수 있어 읽기 전용으로 두지 않는다
     public BaseMap mergeErd(BaseMap body) {
         BaseMap erd = erdDao.selectErdByProject(body);
@@ -287,6 +309,8 @@ public class ErdService {
                 .set("sourceCommitId", theirsId)
                 .set("conflicts", result.conflicts())
                 .set("warnings", result.warnings())
+                .set("positionDiffs", result.positionDiffs())
+                .set("subjectDiffs", result.subjectDiffs())
                 .set("snapshot", result.snapshot());
     }
 
