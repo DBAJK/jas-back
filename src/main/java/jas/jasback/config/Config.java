@@ -15,6 +15,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class Config implements WebMvcConfigurer {
     private final LoginCheckInterceptor loginCheckInterceptor;
+    private final ProjectInterceptor projectInterceptor;
     private final QueryParamResolver queryParamResolver;
 
     @Override
@@ -33,6 +34,10 @@ public class Config implements WebMvcConfigurer {
                 .excludePathPatterns("/api/user/login", "/user/login",
                     "/user/join"
                 );
+        // 로그인 확인 뒤 상단에서 선택한 프로젝트(X-Project-Id)를 검사해 request 속성 projectId 로 넘긴다
+        registry.addInterceptor(projectInterceptor)
+                .addPathPatterns("/**")
+                .excludePathPatterns("/api/user/login", "/user/login", "/user/join");
     }
 
     @Override

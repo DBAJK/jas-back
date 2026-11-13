@@ -21,6 +21,11 @@ public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
                                   MediaType selectedContentType, Class selectedConverterType,
                                   ServerHttpRequest request, ServerHttpResponse response) {
 
+        // 파일 다운로드(엑셀 양식 등)는 감싸지 않는다
+        if (body instanceof byte[]) {
+            return body;
+        }
+
         if (body instanceof BaseMap) {
             BaseMap dataMap = (BaseMap) body;
 

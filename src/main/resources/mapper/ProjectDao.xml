@@ -39,7 +39,10 @@
     </select>
 
     <insert id="insertProject">
-        /* insertProject */
+        <selectKey keyProperty="projectId" resultType="int" order="BEFORE">
+            SELECT NEXTVAL('SEQ_PROJECT')
+        </selectKey>
+        /* insertProject : 새 프로젝트 ID 를 projectId 로 돌려준다 (채널 생성용) */
         INSERT INTO T_PROJECT (
             PROJECT_ID
             , PROJECT_NM
@@ -51,7 +54,7 @@
             , MDFCN_DT
             , MDFR_ID
         ) VALUES (
-            NEXTVAL('SEQ_PROJECT')
+            #{projectId}
             , #{projectNm}
             , #{projectDc}
             , #{statusCd}
@@ -106,6 +109,21 @@
             P.DEL_YN = 'N'
         ORDER BY
             P.PROJECT_NM, P.PROJECT_ID
+    </select>
+
+    <!-- 요청 헤더 X-Project-Id 검사 : 삭제되지 않은 프로젝트에 속한 사용자인지 -->
+    <select id="countProjectUser" resultType="int">
+        /* countProjectUser */
+        SELECT
+            COUNT(*)
+        FROM
+            T_PROJECT P
+            JOIN T_PROJECT_USER PU
+                ON PU.PROJECT_ID = P.PROJECT_ID
+                AND PU.USER_ID = #{userId}
+        WHERE
+            P.DEL_YN = 'N'
+            AND P.PROJECT_ID = #{projectId}
     </select>
 
     <!-- ───────── 프로젝트 접근 가능 사용자 ───────── -->
