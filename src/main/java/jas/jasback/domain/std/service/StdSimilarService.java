@@ -28,6 +28,7 @@ public class StdSimilarService {
 
     private final StdManageDao stdManageDao;
     private final ChatAccessChecker accessChecker;
+    private final StdJsHistWriter histWriter;
 
     public List<BaseMap> getPairList(Map<String, ?> body, Integer projectId) {
         String stdSe = requireStdSe(str(body.get("stdSe")).isEmpty() ? "WORD" : str(body.get("stdSe")));
@@ -105,6 +106,8 @@ public class StdSimilarService {
                     .set("stdId", synId).set("rplcId", stdId);
             if (isWord) stdManageDao.deprecateWord(target);
             else stdManageDao.deprecateTerm(target);
+            histWriter.record(stdSe, synId, "MODIFY",
+                    StdJsHistWriter.reason("유사어 검증 : " + std.get(isWord ? "wordNm" : "termNm") + " 의 동의어로 통합", userId));
         }
         return new BaseMap()
                 .set("stdNm", std.get(isWord ? "wordNm" : "termNm"))

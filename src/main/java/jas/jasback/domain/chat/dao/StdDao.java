@@ -43,6 +43,8 @@ public interface StdDao {
 
     BaseMap getDomainBySuffix(BaseMap body);
 
+    BaseMap getDomainByNm(BaseMap body);
+
     List<BaseMap> getDomainList(BaseMap body);
 
     /* ───── 표준 등록 (승인) ───── */
@@ -60,6 +62,10 @@ public interface StdDao {
 
     int insertSynonym(BaseMap body);
 
+    int countCodeVal(BaseMap body);
+
+    int insertCodeVal(BaseMap body);
+
     /* ───── 신청 ───── */
     String getNextReqNo(BaseMap body);
 
@@ -68,6 +74,8 @@ public interface StdDao {
     int insertReqItem(BaseMap body);
 
     BaseMap getReq(BaseMap body);
+
+    Long lockReq(BaseMap body);
 
     BaseMap getReqByNo(BaseMap body);
 
@@ -78,6 +86,8 @@ public interface StdDao {
     int updateReqItem(BaseMap body);
 
     int updateReqItemResult(BaseMap body);
+
+    int deleteReqItem(BaseMap body);
 
     List<BaseMap> getRemindTargetList(BaseMap body);
 

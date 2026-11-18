@@ -393,6 +393,20 @@
         LIMIT 1
     </select>
 
+    <select id="getDomainByNm" resultType="BaseMap">
+        /* getDomainByNm : 도메인 단독 신청 전 이미 있는지 */
+        SELECT
+            DMN_ID, DMN_NM, DMN_ABBR, DATA_TYPE, DMN_DC
+        FROM
+            T_STD_DOMAIN
+        WHERE
+            USE_YN = 'Y'
+            AND SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND DMN_NM = #{nm}
+        LIMIT 1
+    </select>
+
     <select id="getDomainList" resultType="BaseMap">
         /* getDomainList */
         SELECT
@@ -613,6 +627,17 @@
             R.REQ_SN = #{reqSn}::BIGINT
     </select>
 
+    <select id="lockReq" resultType="long" flushCache="true" useCache="false">
+        /* lockReq : 신청 행 잠금 (동시 승인 · 반려 · 제출 방지, 트랜잭션 끝까지) */
+        SELECT
+            REQ_SN
+        FROM
+            T_STD_REQ
+        WHERE
+            REQ_SN = #{reqSn}::BIGINT
+        FOR UPDATE
+    </select>
+
     <select id="getReqByNo" resultType="BaseMap">
         /* getReqByNo */
         SELECT
@@ -705,6 +730,39 @@
             REQ_SN = #{reqSn}::BIGINT
             AND ITEM_SN = #{itemSn}::INTEGER
     </update>
+
+    <delete id="deleteReqItem">
+        /* deleteReqItem : 초안 수정에서 코드값 줄 삭제 */
+        DELETE FROM T_STD_REQ_ITEM
+        WHERE
+            REQ_SN = #{reqSn}::BIGINT
+            AND ITEM_SN = #{itemSn}::INTEGER
+            AND ITEM_SE = 'CODE'
+    </delete>
+
+    <select id="countCodeVal" resultType="int">
+        /* countCodeVal : 용어에 같은 코드값이 있는지 */
+        SELECT COUNT(*)
+        FROM T_STD_CODE_VAL
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND TERM_ID = #{termId}
+            AND CODE_VL = #{codeVl}
+    </select>
+
+    <insert id="insertCodeVal">
+        /* insertCodeVal : 코드 신청 승인 (정렬 순서는 그 용어의 마지막 다음) */
+        INSERT INTO T_STD_CODE_VAL (
+            PROJECT_ID, TERM_ID, CODE_VL, CODE_NM, CODE_DC, SORT_ORD, USE_YN, CREATR_ID, MDFCN_DT, MDFR_ID
+        )
+        SELECT
+            #{projectId}::INTEGER, #{termId}, #{codeVl}, #{codeNm}, NULLIF(#{codeDc}, ''), COALESCE(MAX(SORT_ORD), 0) + 1, 'Y'
+            , #{loginUserId}, NOW(), #{loginUserId}
+        FROM T_STD_CODE_VAL
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND TERM_ID = #{termId}
+    </insert>
 
     <select id="getRemindTargetList" resultType="BaseMap">
         /* getRemindTargetList : 승인 대기 3일 · 7일 경과 */

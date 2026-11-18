@@ -28,9 +28,11 @@ public class StdImportController {
         return stdImportService.checkJas(body, utilProject.require(projectId));
     }
 
-    // 가져오기 실행
+    // 가져오기 실행 : 그 프로젝트의 표준관리자만 (자체 표준을 바로 고친다)
     @PostMapping()
-    public BaseMap importStd(@RequestBody BaseMap body, @RequestAttribute(value = "projectId", required = false) Integer projectId) {
-        return stdImportService.importStd(body, utilProject.require(projectId));
+    public BaseMap importStd(@RequestBody BaseMap body,
+                             @RequestAttribute("loginUserId") String loginUserId,
+                             @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        return stdImportService.importStd(body, loginUserId, utilProject.require(projectId));
     }
 }

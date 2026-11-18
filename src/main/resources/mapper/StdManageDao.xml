@@ -151,6 +151,68 @@
         LIMIT 1
     </select>
 
+    <!-- ═══════════════ 도메인 등록 · 수정 · 삭제 ═══════════════ -->
+
+    <select id="getDomainDuplicate" resultType="BaseMap">
+        /* getDomainDuplicate : 같은 프로젝트에서 분류어 또는 도메인명이 같은 도메인 (자기 자신 제외) */
+        SELECT
+            D.DMN_ID, D.DMN_NM, D.DMN_ABBR
+            , UPPER(D.DMN_ABBR) = UPPER(#{dmnAbbr}) AS ABBR_DUP_YN
+        FROM
+            T_STD_DOMAIN D
+        WHERE
+            <include refid="jasWhere"><property name="alias" value="D"/></include>
+            AND (UPPER(D.DMN_ABBR) = UPPER(#{dmnAbbr}) OR D.DMN_NM = #{dmnNm})
+            <if test="dmnId != null and dmnId != ''">
+                AND D.DMN_ID != #{dmnId}
+            </if>
+        ORDER BY ABBR_DUP_YN DESC
+        LIMIT 1
+    </select>
+
+    <insert id="insertDomain">
+        /* insertDomain : 도메인 관리 화면 */
+        INSERT INTO T_STD_DOMAIN (
+            DMN_ID, SRC_SE, PROJECT_ID, DMN_NM, DMN_ABBR, DATA_TYPE, DATA_LEN, DATA_SCALE, DMN_DC, DMN_GROUP_NM
+            , USE_YN, CREATR_ID
+        ) VALUES (
+            #{dmnId}, 'JAS', #{projectId}::INTEGER, #{dmnNm}, #{dmnAbbr}, #{dataType}, #{dataLen}::INTEGER, #{dataScale}::INTEGER
+            , #{dmnDc}, #{dmnGroupNm}
+            , 'Y', #{loginUserId}
+        )
+    </insert>
+
+    <update id="updateDomain">
+        /* updateDomain */
+        UPDATE T_STD_DOMAIN D
+        SET
+            DMN_NM = #{dmnNm}
+            , DMN_ABBR = #{dmnAbbr}
+            , DATA_TYPE = #{dataType}
+            , DATA_LEN = #{dataLen}::INTEGER
+            , DATA_SCALE = #{dataScale}::INTEGER
+            , DMN_DC = #{dmnDc}
+            , DMN_GROUP_NM = #{dmnGroupNm}
+            , MDFCN_DT = NOW()
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            D.DMN_ID = #{dmnId}
+            AND <include refid="jasWhere"><property name="alias" value="D"/></include>
+    </update>
+
+    <select id="countDomainTerm" resultType="int">
+        /* countDomainTerm : 도메인을 쓰는 용어 수 */
+        SELECT COUNT(*) FROM T_STD_TERM WHERE DMN_ID = #{dmnId} AND USE_YN = 'Y'
+    </select>
+
+    <delete id="deleteDomain">
+        /* deleteDomain */
+        DELETE FROM T_STD_DOMAIN D
+        WHERE
+            D.DMN_ID = #{dmnId}
+            AND <include refid="jasWhere"><property name="alias" value="D"/></include>
+    </delete>
+
     <insert id="insertTerm">
         /* insertTerm : 관리 화면 · 엑셀 업로드 */
         INSERT INTO T_STD_TERM (

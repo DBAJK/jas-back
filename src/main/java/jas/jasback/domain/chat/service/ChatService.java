@@ -196,6 +196,11 @@ public class ChatService {
 
     /* ═══════════════ 사용자 · 권한 ═══════════════ */
 
+    /** 그 프로젝트의 표준관리자인지 */
+    public boolean isManager(String userId, Object projectId) {
+        return accessChecker.isManager(userId, projectId);
+    }
+
     /** 신청 건의 프로젝트 표준관리자인지 (승인 · 반려) */
     public void checkManager(String userId, Object projectId) {
         if (!accessChecker.isManager(userId, projectId)) {

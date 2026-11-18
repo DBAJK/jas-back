@@ -75,6 +75,22 @@ public class StdManageController {
         return stdManageService.deleteTerm(termId, loginUserId, utilProject.require(projectId));
     }
 
+    /* ───── 도메인 ───── */
+
+    @PostMapping("/domain")
+    public BaseMap saveDomain(@RequestBody Map<String, Object> body,
+                              @RequestAttribute("loginUserId") String loginUserId,
+                              @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        return stdManageService.saveDomain(body, loginUserId, utilProject.require(projectId));
+    }
+
+    @DeleteMapping("/domain")
+    public BaseMap deleteDomain(@RequestParam String dmnId,
+                                @RequestAttribute("loginUserId") String loginUserId,
+                                @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        return stdManageService.deleteDomain(dmnId, loginUserId, utilProject.require(projectId));
+    }
+
     /* ───── 코드 관리 탭 : 코드성 용어의 코드값 ───── */
 
     @GetMapping("/code-term")

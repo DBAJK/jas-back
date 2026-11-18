@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 /**
  * 표준사전 관리 화면의 등록 · 수정 · 삭제 · 엑셀 업로드 (UID_DST_DIC_001 단어 · UID_DST_DIC_002 용어)
  *   - 선택한 프로젝트의 자체 표준(JAS)만 고친다. 원천 사전은 조회만 한다
- *   - 그 프로젝트의 표준관리자(T_STD_MNGR)만 바로 반영한다. 일반 사용자는 채팅 표준봇으로 신청한다
+ *   - 그 프로젝트의 표준관리자(T_STD_MNGR 등록자 + 프로젝트 구성원인 시스템 관리자)만 바로 반영한다. 일반 사용자는 채팅 표준봇으로 신청한다
  *   - 용어는 영문약어를 _ 로 나눈 구성 단어가 모두 등록돼 있어야 하고, 도메인은 프로젝트의 자체 도메인이어야 한다
  *   - 엑셀 업로드는 모든 행이 통과해야 저장한다 (하나라도 틀리면 아무것도 저장하지 않고 행별 오류를 돌려준다)
  */
@@ -32,6 +32,8 @@ public class StdManageService {
     private static final Pattern WORD_ABBR = Pattern.compile("^[A-Z][A-Z0-9_]*$");   // 채팅 신청 규칙과 같다 (고객등급 CUST_GRD 같은 합성 단어 허용)
     private static final Pattern TERM_ABBR = Pattern.compile("^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$");
     private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    /** 도메인 데이터 타입 : 타입명(길이,소수) → group(2) 길이, group(3) 소수 */
+    private static final Pattern DATA_TYPE = Pattern.compile("^([A-Z][A-Z0-9 ]*)(?:\\((\\d{1,5})(?:,(\\d{1,3}))?\\))?$");
     private static final int MAX_UPLOAD_ROWS = 2000;
     private static final int MAX_UPLOAD_ERRORS = 50;
     private static final int MAX_CODE_VALS = 500;
@@ -43,6 +45,7 @@ public class StdManageService {
     private final StdManageDao stdManageDao;
     private final StdDao stdDao;
     private final ChatAccessChecker accessChecker;
+    private final StdJsHistWriter histWriter;
 
     /* ═══════════════ 권한 ═══════════════ */
 
@@ -74,6 +77,8 @@ public class StdManageService {
         } else {
             stdManageDao.updateWord(word);
         }
+        histWriter.record("WORD", word.get("wordId"), isNew ? "NEW" : "MODIFY",
+                StdJsHistWriter.reason(isNew ? "표준단어 관리 화면 등록" : "표준단어 관리 화면 수정", userId));
         return new BaseMap().set("wordId", word.get("wordId"));
     }
 
@@ -85,6 +90,7 @@ public class StdManageService {
             throw new IllegalArgumentException("삭제할 단어를 찾을 수 없습니다. 자체 표준 단어만 지울 수 있습니다.");
         }
         stdManageDao.deleteSimilarRejectByStd(new BaseMap().set("projectId", projectId).set("stdSe", "WORD").set("stdId", wordId));
+        histWriter.record("WORD", wordId, "DELETE", StdJsHistWriter.reason("표준단어 관리 화면 삭제", userId));   // 지우기 전에 뜬다
         return new BaseMap().set("res", stdManageDao.deleteWord(param));
     }
 
@@ -207,6 +213,8 @@ public class StdManageService {
         } else {
             stdManageDao.updateTerm(term);
         }
+        histWriter.record("TERM", term.get("termId"), isNew ? "NEW" : "MODIFY",
+                StdJsHistWriter.reason(isNew ? "표준용어 관리 화면 등록" : "표준용어 관리 화면 수정", userId));
         return new BaseMap().set("termId", term.get("termId"));
     }
 
@@ -218,6 +226,7 @@ public class StdManageService {
             throw new IllegalArgumentException("삭제할 용어를 찾을 수 없습니다. 자체 표준 용어만 지울 수 있습니다.");
         }
         stdManageDao.deleteSimilarRejectByStd(new BaseMap().set("projectId", projectId).set("stdSe", "TERM").set("stdId", termId));
+        histWriter.record("TERM", termId, "DELETE", StdJsHistWriter.reason("표준용어 관리 화면 삭제", userId));   // 지우기 전에 뜬다
         return new BaseMap().set("res", stdManageDao.deleteTerm(param));
     }
 
@@ -285,6 +294,97 @@ public class StdManageService {
         return errors;
     }
 
+    /* ═══════════════ 도메인 ═══════════════ */
+
+    @Transactional
+    public BaseMap saveDomain(Map<?, ?> body, String userId, Integer projectId) {
+        requireManager(userId, projectId);
+        BaseMap domain = normalizeDomain(body).set("projectId", projectId).set("loginUserId", userId);
+        boolean isNew = domain.get("dmnId") == null;
+        if (!isNew && stdManageDao.getDomain(new BaseMap().set("dmnId", domain.get("dmnId")).set("projectId", projectId)) == null) {
+            throw new IllegalArgumentException("수정할 도메인을 찾을 수 없습니다. 자체 표준 도메인만 고칠 수 있습니다.");
+        }
+        throwIfInvalid(validateDomain(domain));
+
+        if (isNew) {
+            domain.set("dmnId", stdDao.getNextDomainId(new BaseMap()));
+            stdManageDao.insertDomain(domain);
+        } else {
+            stdManageDao.updateDomain(domain);
+        }
+        histWriter.record("DOMAIN", domain.get("dmnId"), isNew ? "NEW" : "MODIFY",
+                StdJsHistWriter.reason(isNew ? "도메인 관리 화면 등록" : "도메인 관리 화면 수정", userId));
+        return new BaseMap().set("dmnId", domain.get("dmnId"));
+    }
+
+    /** 쓰는 용어가 있으면 지우지 않는다 (용어가 도메인을 참조) */
+    @Transactional
+    public BaseMap deleteDomain(String dmnId, String userId, Integer projectId) {
+        requireManager(userId, projectId);
+        BaseMap param = new BaseMap().set("dmnId", dmnId).set("projectId", projectId);
+        BaseMap domain = stdManageDao.getDomain(param);
+        if (domain == null) {
+            throw new IllegalArgumentException("삭제할 도메인을 찾을 수 없습니다. 자체 표준 도메인만 지울 수 있습니다.");
+        }
+        int termCnt = stdManageDao.countDomainTerm(param);
+        if (termCnt > 0) {
+            throw new IllegalStateException(String.format("도메인 '%s' 를 쓰는 용어가 %d건 있어 삭제할 수 없습니다. 용어의 도메인을 먼저 바꿔 주세요.",
+                    domain.get("dmnNm"), termCnt));
+        }
+        histWriter.record("DOMAIN", dmnId, "DELETE", StdJsHistWriter.reason("도메인 관리 화면 삭제", userId));   // 지우기 전에 뜬다
+        return new BaseMap().set("res", stdManageDao.deleteDomain(param));
+    }
+
+    private BaseMap normalizeDomain(Map<?, ?> body) {
+        String dataType = str(body.get("dataType")).toUpperCase().replaceAll("\\s", "");
+        Integer dataLen = null;
+        Integer dataScale = null;
+        java.util.regex.Matcher len = DATA_TYPE.matcher(dataType);
+        if (len.matches() && len.group(2) != null) {
+            dataLen = Integer.valueOf(len.group(2));
+            dataScale = len.group(3) != null ? Integer.valueOf(len.group(3)) : null;
+        }
+        return new BaseMap()
+                .set("dmnId", nullIfBlank(body.get("dmnId")))
+                .set("dmnNm", str(body.get("dmnNm")))
+                .set("dmnAbbr", str(body.get("dmnAbbr")).toUpperCase())
+                .set("dataType", dataType)
+                .set("dataLen", dataLen)
+                .set("dataScale", dataScale)
+                .set("dmnDc", nullIfBlank(body.get("dmnDc")))
+                .set("dmnGroupNm", nullIfBlank(body.get("dmnGroupNm")));
+    }
+
+    private List<String> validateDomain(BaseMap domain) {
+        List<String> errors = new ArrayList<>();
+        String nm = str(domain.get("dmnNm"));
+        String abbr = str(domain.get("dmnAbbr"));
+        String dataType = str(domain.get("dataType"));
+
+        if (nm.isEmpty()) errors.add("도메인명을 입력해 주세요.");
+        if (abbr.isEmpty()) errors.add("분류어(약어)를 입력해 주세요.");
+        if (dataType.isEmpty()) errors.add("데이터 타입을 입력해 주세요.");
+        if (nm.length() > 100) errors.add("도메인명은 100자까지 입력할 수 있습니다.");
+        if (abbr.length() > 50) errors.add("분류어는 50자까지 입력할 수 있습니다.");
+        if (str(domain.get("dmnGroupNm")).length() > 50) errors.add("그룹은 50자까지 입력할 수 있습니다.");
+        if (!abbr.isEmpty() && !WORD_ABBR.matcher(abbr).matches()) {
+            errors.add("분류어 '" + abbr + "' 는 영문 대문자로 시작하고 영문 대문자 · 숫자 · _ 만 쓸 수 있습니다.");
+        }
+        if (!dataType.isEmpty() && !DATA_TYPE.matcher(dataType).matches()) {
+            errors.add("데이터 타입 '" + dataType + "' 형식이 올바르지 않습니다. (예: VARCHAR(20), NUMERIC(15,2), TIMESTAMP)");
+        }
+
+        if (!nm.isEmpty() && !abbr.isEmpty()) {
+            BaseMap dup = stdManageDao.getDomainDuplicate(domain);
+            if (dup != null) {
+                errors.add(Boolean.TRUE.equals(dup.get("abbrDupYn"))
+                        ? "분류어 '" + abbr + "' 를 도메인 '" + dup.get("dmnNm") + "' 가 쓰고 있습니다."
+                        : "같은 도메인명이 이미 있습니다. (" + dup.get("dmnAbbr") + ")");
+            }
+        }
+        return errors;
+    }
+
     /* ═══════════════ 엑셀 업로드 ═══════════════ */
 
     /** 엑셀(.xlsx) · CSV 일괄 등록. 하나라도 틀리면 저장하지 않고 행별 오류를 돌려준다 */
@@ -338,11 +438,14 @@ public class StdManageService {
                     .set("errors", errors.subList(0, Math.min(MAX_UPLOAD_ERRORS, errors.size())));
         }
 
+        BaseMap reason = StdJsHistWriter.reason(isWord ? "표준단어 엑셀 업로드" : "표준용어 엑셀 업로드", userId);
         for (BaseMap item : items) {
             if (isWord) {
                 stdManageDao.insertWord(item.set("wordId", stdDao.getNextWordId(new BaseMap())));
+                histWriter.record("WORD", item.get("wordId"), "NEW", reason);
             } else {
                 stdManageDao.insertTerm(item.set("termId", stdDao.getNextTermId(new BaseMap())));
+                histWriter.record("TERM", item.get("termId"), "NEW", reason);
             }
         }
         return new BaseMap().set("ok", true).set("count", items.size());

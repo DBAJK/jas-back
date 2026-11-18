@@ -2,6 +2,7 @@ package jas.jasback.domain.std.service;
 
 import jas.jasback.com.BaseMap;
 import jas.jasback.domain.chat.dao.StdDao;
+import jas.jasback.domain.chat.service.ChatAccessChecker;
 import jas.jasback.domain.std.dao.StdImportDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,12 +20,15 @@ import static jas.jasback.com.utilQuery.updateQuery;
  *   - 자체 표준 약어는 유니크라 To-Be 가 자체 표준이나 이번 목록 안에서 겹치면 아무것도 저장하지 않는다
  *   - 도메인 → 단어 → 용어 순으로 넣어 용어가 이번에 가져온 도메인에 연결되게 한다
  *   - 행마다 As-Is / To-Be 를 T_STD_IMPORT_ITEM 에 남긴다 (sql/std_import_ddl.sql)
+ *   - 조회 · 겹침 확인은 프로젝트 구성원 누구나, 가져오기 실행은 그 프로젝트의 표준관리자만
  */
 @Service
 @RequiredArgsConstructor
 public class StdImportService {
     private final StdImportDao stdImportDao;
     private final StdDao stdDao;
+    private final ChatAccessChecker accessChecker;
+    private final StdJsHistWriter histWriter;
 
     private static final Set<String> SRC_SE = Set.of("MCEE", "KECO", "MOIS", "HWIS2");
     private static final List<String> STD_SE_ORDER = List.of("DOMAIN", "WORD", "TERM");
@@ -57,7 +61,10 @@ public class StdImportService {
     }
 
     @Transactional
-    public BaseMap importStd(BaseMap body, Integer projectId) {
+    public BaseMap importStd(BaseMap body, String userId, Integer projectId) {
+        if (!accessChecker.isManager(userId, projectId)) {
+            throw new IllegalStateException("이 프로젝트의 표준관리자만 표준사전을 가져올 수 있습니다.");
+        }
         String srcSe = requireSrcSe(body);
         List<BaseMap> items = toItems(body.get("items"));
         if (items.isEmpty()) {
@@ -68,6 +75,7 @@ public class StdImportService {
         BaseMap header = updateQuery(new BaseMap().set("srcSe", srcSe).set("projectId", projectId));
         stdImportDao.insertImport(header);
         Object importSn = header.get("importSn");
+        BaseMap reason = StdJsHistWriter.reason("표준사전 가져오기 (" + srcSe + ")", userId).set("importSn", importSn);
 
         items.sort(Comparator.comparingInt((BaseMap item) -> STD_SE_ORDER.indexOf(item.getString("stdSe"))));
         int itemSn = 0;
@@ -105,6 +113,7 @@ public class StdImportService {
                 default -> stdImportDao.copyDomain(row);
             }
             stdImportDao.insertImportItem(row);
+            histWriter.record(stdSe, newId, "NEW", reason);
         }
 
         BaseMap key = new BaseMap().set("importSn", importSn);

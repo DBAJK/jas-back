@@ -226,7 +226,7 @@
         /* getReqItemList : 신청 항목과 그 항목으로 생긴 확정 차수 (있으면 변경 상세로 이동) */
         SELECT
             I.ITEM_SN, I.ITEM_SE
-            , CASE I.ITEM_SE WHEN 'WORD' THEN '표준단어' WHEN 'TERM' THEN '표준용어' ELSE '도메인' END AS ITEM_SE_NM
+            , CASE I.ITEM_SE WHEN 'WORD' THEN '표준단어' WHEN 'TERM' THEN '표준용어' WHEN 'CODE' THEN '코드값' ELSE '도메인' END AS ITEM_SE_NM
             , I.KO_NM, I.ENG_NM, I.ENG_ABBR_NM, I.DMN_ABBR, I.DATA_TYPE, I.ITEM_DC, I.STTS_CD, I.STD_ID
             , CASE WHEN J.STD_ORDR IS NOT NULL
                 THEN 'HIS-' || LEFT(I.ITEM_SE, 1) || '-' || I.STD_ID || '-' || J.STD_ORDR

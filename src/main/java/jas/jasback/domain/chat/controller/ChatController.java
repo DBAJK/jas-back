@@ -114,8 +114,9 @@ public class ChatController {
     /* ───── 신청 (UID_DST_CHT_003) ───── */
 
     @GetMapping("/request")
-    public BaseMap getRequest(@RequestParam Long reqSn) {
-        return stdRequestService.getRequest(reqSn);
+    public BaseMap getRequest(@RequestParam Long reqSn,
+                              @RequestAttribute("loginUserId") String loginUserId) {
+        return stdRequestService.getRequest(reqSn, loginUserId);
     }
 
     @PutMapping("/request/draft")

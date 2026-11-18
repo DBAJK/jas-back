@@ -3,6 +3,7 @@ package jas.jasback.domain.chat.service;
 import jas.jasback.com.BaseMap;
 import jas.jasback.domain.ntf.service.NtfService;
 import jas.jasback.domain.chat.dao.StdDao;
+import jas.jasback.domain.std.service.StdJsHistWriter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -39,6 +40,17 @@ public class StdRequestService {
     private static final Pattern ABBR_IN_TEXT = Pattern.compile("\\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b");
     private static final Pattern HANGUL = Pattern.compile("[가-힣]+");
     private static final Pattern NATURAL_NAME = Pattern.compile("([가-힣\\s]+?)\\s*(?:컬럼|칼럼|단어|용어|항목|필드|속성)");
+    /** 자연어 도메인 신청 : "날짜 도메인 신청해 주세요", "금액 도메인이 필요해요" */
+    private static final Pattern NATURAL_DOMAIN = Pattern.compile("([가-힣\\s]+?)\\s*도메인\\s*(?:을|를|이|좀)?\\s*(?:신청|필요|추가|만들|등록)");
+    /** /신청 바로 뒤 유형 : /신청 도메인 날짜, /신청 코드 성별코드 M:남자, F:여자 */
+    private static final Pattern TYPE_PREFIX = Pattern.compile("^(단어|용어|도메인|코드)(?:\\s+|$)");
+    private static final Map<String, String> TYPE_SE = Map.of("단어", "WORD", "용어", "TERM", "도메인", "DOMAIN", "코드", "CODE");
+    private static final Pattern DATA_TYPE_TOKEN = Pattern.compile(
+            "(?i)^(VARCHAR|CHAR|NUMERIC|DECIMAL|INTEGER|INT|BIGINT|SMALLINT|TIMESTAMP|DATE|TIME|TEXT|BOOLEAN)(\\(\\d+(,\\d+)?\\))?$");
+    /** 코드값 : 코드명 (M:남자, F:여자 / M=남자 F=여자) */
+    private static final Pattern CODE_PAIR = Pattern.compile(
+            "([A-Za-z0-9_-]{1,50})\\s*[:=]\\s*(.+?)(?=\\s*(?:,|，|$|\\s+[A-Za-z0-9_-]{1,50}\\s*[:=]))");
+    private static final int CODE_VL_MAX = 50;
     private static final Pattern PARTICLE_END = Pattern.compile(".*(에|을|를|이|가|은|는|의|로|와|과|쓸|할|될|한|된|용)$");
     private static final String[] CIRCLED = {"①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"};
     private static final double SIMILAR_MIN_SCORE = 0.3;
@@ -50,6 +62,7 @@ public class StdRequestService {
     private final ChatService chatService;
     private final RecommendClient recommendClient;
     private final NtfService ntfService;
+    private final StdJsHistWriter histWriter;
 
     /* ═══════════════ 신청 초안 ═══════════════ */
 
@@ -59,37 +72,148 @@ public class StdRequestService {
      */
     public void createDraft(BaseMap channel, String userId, Integer projectId, String text) {
         String channelId = (String) channel.get("channelId");
-        String[] parsed = parseRequest(text);
-        String koName = parsed[0];
-        String abbrHint = parsed[1];
+        ParsedRequest parsed = parse(text);
 
-        if (koName.isEmpty()) {
+        if (parsed.koName().isEmpty()) {
             chatService.postBotCard(channelId, "신청할 한글 명칭을 알려주세요.", "HELP", new CardBuilder("신청 방법")
-                    .row("/신청 [한글명]", "예) /신청 고객등록일시")
+                    .row("/신청 [한글명]", "예) /신청 고객등록일시 (단어 · 용어 · 도메인 자동)")
                     .row("/신청 [영문약어] [한글명]", "예) /신청 REG_DTTM 등록일시")
-                    .row("자연어", "예) 고객 등록일시 컬럼이 필요해요.")
+                    .row("/신청 단어 [한글명]", "예) /신청 단어 탈퇴")
+                    .row("/신청 용어 [한글명]", "예) /신청 용어 성명")
+                    .row("/신청 도메인 [한글명] [약어] [타입]", "예) /신청 도메인 날짜 DATE VARCHAR(8)")
+                    .row("/신청 코드 [용어명] [코드:코드명, ...]", "예) /신청 코드 성별코드 M:남자, F:여자")
+                    .row("자연어", "예) 고객 등록일시 컬럼이 필요해요. / 날짜 도메인 신청해 주세요.")
                     .build());
             return;
         }
 
-        BaseMap registeredTerm = stdDao.getTermByNm(new BaseMap().set("nm", koName).set("projectId", projectId));
-        if (registeredTerm != null) {
-            chatService.postBot(channelId, String.format("%s 이미 등록된 표준용어입니다. (%s)", ChatService.topic(koName), registeredTerm.get("engAbbrNm")));
+        DraftCount count = new DraftCount();
+        List<BaseMap> items = "DOMAIN".equals(parsed.type())
+                ? draftDomain(channelId, parsed, userId, projectId, count)
+                : draftTerm(channelId, parsed, userId, projectId, count);
+        if (items == null) {
             return;
         }
-        BaseMap registeredWord = stdDao.getWordByNm(new BaseMap().set("nm", koName).set("projectId", projectId));
-        if (registeredWord != null) {
-            chatService.postBot(channelId, String.format("%s 이미 등록된 표준단어입니다. (%s)", ChatService.topic(koName), registeredWord.get("engAbbrNm")));
-            return;
+
+        // ④ 중복 · 유사 검사 (MCP 와 같은 pg_trgm 기준)
+        for (BaseMap item : items) {
+            checkDuplicateAndSimilar(item, projectId);
+        }
+
+        BaseMap req = new BaseMap()
+                .set("channelId", channelId)
+                .set("projectId", projectId)
+                .set("reqUserId", userId)
+                .set("reqCn", truncate(text, 2000));
+        stdDao.insertReq(req);
+        Object reqSn = req.get("reqSn");
+
+        int itemSn = 1;
+        for (BaseMap item : items) {
+            stdDao.insertReqItem(item.set("reqSn", reqSn).set("itemSn", itemSn++));
+        }
+
+        boolean aiFailed = items.stream().anyMatch(i -> str(i.get("note")).startsWith("AI 추천 실패"));
+        String message = String.format("요청을 해석해 %d건의 초안을 만들었습니다.", items.size())
+                + (count.common > 0 ? String.format(" 공통 표준 단어 %d건은 그대로 가져왔습니다.", count.common) : "")
+                + (count.llmCalled ? " MCP로 표준사전을 조회했습니다." : "")
+                + (aiFailed ? " AI 추천에 실패한 항목은 [초안 수정]으로 직접 입력해 주세요." : "");
+        BaseMap posted = chatService.postBotCard(channelId, message, "REQ_DRAFT",
+                buildDraftCard(getReqOrThrow(reqSn), getItems(reqSn)));
+        stdDao.updateReq(new BaseMap().set("reqSn", reqSn).set("draftMsgId", posted.get("msgId")));
+    }
+
+    /** 초안을 만들며 센 값 (안내 문구용) */
+    private static class DraftCount {
+        int common;
+        boolean llmCalled;
+    }
+
+    /**
+     * 도메인 단독 신청 : 도메인명 · 약어(분류어) · 데이터 타입 · 설명
+     *   약어 : 직접 적은 약어 → 같은 이름의 표준단어(자체 → 공통) 약어 → AI 추천
+     */
+    private List<BaseMap> draftDomain(String channelId, ParsedRequest parsed, String userId, Integer projectId, DraftCount count) {
+        String koName = parsed.koName();
+        BaseMap registered = stdDao.getDomainByNm(new BaseMap().set("nm", koName).set("projectId", projectId));
+        if (registered != null) {
+            chatService.postBot(channelId, String.format("%s 이미 등록된 도메인입니다. (%s · %s)",
+                    ChatService.topic(koName), registered.get("dmnAbbr"), str(registered.get("dataType"))));
+            return null;
+        }
+
+        BaseMap item = newItem("DOMAIN", koName).set("dataType", parsed.dataType() == null ? "" : parsed.dataType());
+        String abbr = parsed.abbrHint();
+        if (abbr == null) {
+            List<Segment> segments = splitByWords(koName, projectId);
+            if (segments.size() == 1 && !segments.get(0).abbr.isEmpty()) {
+                abbr = segments.get(0).abbr;
+                if (segments.get(0).srcSe != null) {
+                    count.common++;
+                }
+            } else {
+                count.llmCalled = true;
+                BaseMap recommend = recommendClient.recommend(koName, userId, projectId);
+                if (RecommendClient.isOk(recommend)) {
+                    Map<?, ?> rec = (Map<?, ?>) recommend.get("recommendation");
+                    abbr = str(rec.get("abbr")).toUpperCase();
+                    item.set("engNm", str(rec.get("enName"))).set("llmYn", "Y");
+                } else {
+                    item.set("note", "AI 추천 실패 · " + str(recommend.get("message")));
+                }
+            }
+        }
+        item.set("engAbbrNm", abbr == null ? "" : abbr);
+
+        if (!str(item.get("engAbbrNm")).isEmpty()) {
+            BaseMap duplicate = stdDao.getDomainByAbbr(new BaseMap().set("abbr", item.get("engAbbrNm")).set("projectId", projectId));
+            if (duplicate != null) {
+                item.set("note", "약어 중복 (기존: " + duplicate.get("dmnNm") + ")");
+            }
+        }
+        return new ArrayList<>(List.of(item));
+    }
+
+    /**
+     * 단어 · 용어 신청 (유형 생략 · 단어 · 용어 · 코드)
+     *   코드 : 코드성 용어 + 코드값. 용어가 이미 있으면 용어는 재사용하고 코드값만 신청한다
+     */
+    private List<BaseMap> draftTerm(String channelId, ParsedRequest parsed, String userId, Integer projectId, DraftCount count) {
+        String type = parsed.type();
+        String koName = parsed.koName();
+        String abbrHint = parsed.abbrHint();
+        List<BaseMap> items = new ArrayList<>();
+
+        if (!"WORD".equals(type)) {
+            BaseMap registeredTerm = stdDao.getTermByNm(new BaseMap().set("nm", koName).set("projectId", projectId));
+            if (registeredTerm != null && "CODE".equals(type)) {
+                items.add(newItem("TERM", koName)
+                        .set("engAbbrNm", str(registeredTerm.get("engAbbrNm")))
+                        .set("dmnAbbr", str(registeredTerm.get("dmnAbbr")))
+                        .set("newYn", "N"));
+                addCodeItems(items, parsed.codes());
+                return items;
+            }
+            if (registeredTerm != null) {
+                chatService.postBot(channelId, String.format("%s 이미 등록된 표준용어입니다. (%s)", ChatService.topic(koName), registeredTerm.get("engAbbrNm")));
+                return null;
+            }
+        }
+        if ("AUTO".equals(type) || "WORD".equals(type)) {
+            BaseMap registeredWord = stdDao.getWordByNm(new BaseMap().set("nm", koName).set("projectId", projectId));
+            if (registeredWord != null) {
+                chatService.postBot(channelId, String.format("%s 이미 등록된 표준단어입니다. (%s)", ChatService.topic(koName), registeredWord.get("engAbbrNm")));
+                return null;
+            }
         }
 
         List<Segment> segments = splitByWords(koName, projectId);
-        boolean isTerm = segments.size() >= 2;
-        List<BaseMap> items = new ArrayList<>();
+        if ("WORD".equals(type) && segments.size() != 1) {
+            segments = List.of(Segment.unknown(koName));
+        }
+        boolean isTerm = "TERM".equals(type) || "CODE".equals(type) || ("AUTO".equals(type) && segments.size() >= 2);
 
         // ① 신규 단어 : 공통 표준 단어는 그대로, 나머지는 AI 추천 (jas-mcp → MCP 표준사전 조회 + LLM)
-        int commonCnt = 0;
-        boolean llmCalled = false;
         for (Segment segment : segments) {
             if (segment.existing) {
                 continue;
@@ -100,9 +224,9 @@ public class StdRequestService {
                 item.set("engNm", segment.engNm)
                         .set("engAbbrNm", segment.abbr)
                         .set("itemDc", truncate(segment.wordDc.isEmpty() ? dc : dc + " · " + segment.wordDc, 1000));
-                commonCnt++;
+                count.common++;
             } else {
-                llmCalled = true;
+                count.llmCalled = true;
                 BaseMap recommend = recommendClient.recommend(segment.koNm, userId, projectId);
                 if (RecommendClient.isOk(recommend)) {
                     Map<?, ?> rec = (Map<?, ?>) recommend.get("recommendation");
@@ -156,52 +280,60 @@ public class StdRequestService {
             }
         }
 
-        // ④ 중복 · 유사 검사 (MCP 와 같은 pg_trgm 기준)
-        for (BaseMap item : items) {
-            checkDuplicateAndSimilar(item, projectId);
+        if ("CODE".equals(type)) {
+            addCodeItems(items, parsed.codes());
         }
+        return items;
+    }
 
-        BaseMap req = new BaseMap()
-                .set("channelId", channelId)
-                .set("projectId", projectId)
-                .set("reqUserId", userId)
-                .set("reqCn", truncate(text, 2000));
-        stdDao.insertReq(req);
-        Object reqSn = req.get("reqSn");
-
-        int itemSn = 1;
-        for (BaseMap item : items) {
-            stdDao.insertReqItem(item.set("reqSn", reqSn).set("itemSn", itemSn++));
+    /** 코드값 항목 : 코드명(KO_NM) · 코드값(ENG_ABBR_NM) · 설명. 적은 코드값이 없으면 빈 줄 하나 */
+    private void addCodeItems(List<BaseMap> items, List<String[]> codes) {
+        if (codes.isEmpty()) {
+            items.add(newItem("CODE", ""));
+            return;
         }
-
-        boolean aiFailed = items.stream().anyMatch(i -> str(i.get("note")).startsWith("AI 추천 실패"));
-        String message = String.format("요청을 해석해 %d건의 초안을 만들었습니다.", items.size())
-                + (commonCnt > 0 ? String.format(" 공통 표준 단어 %d건은 그대로 가져왔습니다.", commonCnt) : "")
-                + (llmCalled ? " MCP로 표준사전을 조회했습니다." : "")
-                + (aiFailed ? " AI 추천에 실패한 항목은 [초안 수정]으로 직접 입력해 주세요." : "");
-        BaseMap posted = chatService.postBotCard(channelId, message, "REQ_DRAFT",
-                buildDraftCard(getReqOrThrow(reqSn), getItems(reqSn)));
-        stdDao.updateReq(new BaseMap().set("reqSn", reqSn).set("draftMsgId", posted.get("msgId")));
+        for (String[] code : codes) {
+            items.add(newItem("CODE", truncate(code[1], 200)).set("engAbbrNm", code[0]));
+        }
     }
 
     /** [초안 수정] 저장 */
     @Transactional
     public BaseMap updateDraft(Object reqSn, List<?> editItems, String userId) {
-        BaseMap req = getReqOrThrow(reqSn);
+        BaseMap req = lockReq(reqSn);
         checkOwner(req, userId);
         checkStatus(req, "DRAFT");
 
         Map<String, BaseMap> itemMap = new HashMap<>();
+        int nextSn = 1;
+        boolean hasCodeTerm = false;
         for (BaseMap item : getItems(reqSn)) {
             itemMap.put(str(item.get("itemSn")), item);
+            nextSn = Math.max(nextSn, Integer.parseInt(str(item.get("itemSn"))) + 1);
+            hasCodeTerm |= "CODE".equals(item.get("itemSe")) || "TERM".equals(item.get("itemSe"));
         }
 
         for (Object editItem : editItems == null ? List.of() : editItems) {
             if (!(editItem instanceof Map<?, ?> edit)) {
                 continue;
             }
+            String code = truncate(str(edit.get("engAbbrNm")), 100);
             BaseMap item = itemMap.get(str(edit.get("itemSn")));
+
+            // 코드값 줄 추가 · 삭제 (코드 신청에서만)
             if (item == null) {
+                if ("CODE".equals(edit.get("itemSe")) && hasCodeTerm && !"Y".equals(edit.get("deleteYn"))) {
+                    stdDao.insertReqItem(newItem("CODE", truncate(str(edit.get("koNm")), 200))
+                            .set("engAbbrNm", code)
+                            .set("itemDc", truncate(str(edit.get("itemDc")), 1000))
+                            .set("reqSn", reqSn)
+                            .set("itemSn", nextSn++));
+                }
+                continue;
+            }
+            boolean isCode = "CODE".equals(item.get("itemSe"));
+            if (isCode && "Y".equals(edit.get("deleteYn"))) {
+                stdDao.deleteReqItem(new BaseMap().set("reqSn", reqSn).set("itemSn", item.get("itemSn")));
                 continue;
             }
             stdDao.updateReqItem(new BaseMap()
@@ -209,7 +341,7 @@ public class StdRequestService {
                     .set("itemSn", item.get("itemSn"))
                     .set("koNm", str(edit.get("koNm")))
                     .set("engNm", str(edit.get("engNm")))
-                    .set("engAbbrNm", str(edit.get("engAbbrNm")).toUpperCase())
+                    .set("engAbbrNm", isCode ? code : code.toUpperCase())
                     .set("dmnAbbr", str(edit.get("dmnAbbr")).toUpperCase())
                     .set("dataType", str(edit.get("dataType")).toUpperCase())
                     .set("itemDc", str(edit.get("itemDc"))));
@@ -225,7 +357,7 @@ public class StdRequestService {
     /** [취소] */
     @Transactional
     public BaseMap cancel(Object reqSn, String userId) {
-        BaseMap req = getReqOrThrow(reqSn);
+        BaseMap req = lockReq(reqSn);
         checkOwner(req, userId);
         checkStatus(req, "DRAFT");
 
@@ -238,7 +370,7 @@ public class StdRequestService {
     /** [N건 일괄 신청] : 필수 항목 확인 후 신청번호 발급, 신청 프로젝트의 승인-처리 채널에 승인 요청 */
     @Transactional
     public BaseMap submit(Object reqSn, String userId) {
-        BaseMap req = getReqOrThrow(reqSn);
+        BaseMap req = lockReq(reqSn);
         checkOwner(req, userId);
         checkStatus(req, "DRAFT");
         String channelId = (String) req.get("channelId");
@@ -295,7 +427,7 @@ public class StdRequestService {
      */
     @Transactional
     public BaseMap approve(Object reqSn, List<?> decisions, String userId) {
-        BaseMap req = getReqOrThrow(reqSn);
+        BaseMap req = lockReq(reqSn);
         Object projectId = req.get("projectId");
         chatService.checkManager(userId, projectId);
         checkStatus(req, "WAIT");
@@ -315,6 +447,8 @@ public class StdRequestService {
         List<String> rejectedNames = new ArrayList<>();
         List<String> synonyms = new ArrayList<>();
         List<String> registeredNames = new ArrayList<>();
+        String codeTermId = null;   // 코드값을 붙일 용어 (이 신청의 용어 : 신규 등록 또는 재사용)
+        String codeTermNm = "";
 
         for (BaseMap item : items) {
             String itemSe = str(item.get("itemSe"));
@@ -323,17 +457,54 @@ public class StdRequestService {
 
             if (decision != null && "REJECT".equals(decision.get("decision"))) {
                 stdDao.updateReqItemResult(result.set("sttsCd", "REJECTED"));
-                rejectedNames.add(str(item.get("koNm")));
+                rejectedNames.add("CODE".equals(itemSe) ? codeLabel(item) : str(item.get("koNm")));
+                continue;
+            }
+
+            if ("CODE".equals(itemSe)) {
+                if (codeTermId == null) {
+                    throw new IllegalStateException(String.format(
+                            "코드값 %s 를 붙일 용어가 반려되어 등록할 수 없습니다. 코드값도 함께 반려해 주세요.", codeLabel(item)));
+                }
+                BaseMap code = new BaseMap()
+                        .set("projectId", projectId)
+                        .set("termId", codeTermId)
+                        .set("codeVl", str(item.get("engAbbrNm")))
+                        .set("codeNm", str(item.get("koNm")))
+                        .set("codeDc", str(item.get("itemDc")))
+                        .set("loginUserId", userId);
+                if (stdDao.countCodeVal(code) > 0) {
+                    throw new IllegalStateException(String.format(
+                            "용어 %s 에 코드값 %s 가 그사이 이미 등록되었습니다. 이 항목을 반려하거나 신청을 반려한 뒤 다시 신청해 주세요.",
+                            codeTermNm, item.get("engAbbrNm")));
+                }
+                stdDao.insertCodeVal(code);
+                stdDao.updateReqItemResult(result.set("sttsCd", "APPROVED").set("stdId", codeTermId));
+                approvedBySe.merge(itemSe, 1, Integer::sum);
+                registeredNames.add("코드값 " + codeTermNm + " " + codeLabel(item));
                 continue;
             }
 
             String stdId = null;
             if ("N".equals(item.get("newYn"))) {
                 result.set("sttsCd", "REUSE");
+                if ("TERM".equals(itemSe)) {
+                    BaseMap term = stdDao.getTermByAbbr(new BaseMap().set("abbr", item.get("engAbbrNm")).set("projectId", projectId));
+                    codeTermId = term == null ? null : str(term.get("termId"));
+                    codeTermNm = str(item.get("koNm"));
+                }
             } else {
+                checkStillNew(item, projectId);
                 stdId = registerStd(item, userId, projectId);
+                histWriter.record(itemSe, stdId, "NEW",
+                        StdJsHistWriter.reason("채팅 신청 승인 " + str(req.get("reqNo")), userId)
+                                .set("reqSn", reqSn).set("reqItemSn", item.get("itemSn")));
                 result.set("sttsCd", "APPROVED").set("stdId", stdId);
                 registeredNames.add(seNm(itemSe) + " " + item.get("koNm") + "(" + str(item.get("engAbbrNm")) + ")");
+                if ("TERM".equals(itemSe)) {
+                    codeTermId = stdId;
+                    codeTermNm = str(item.get("koNm"));
+                }
             }
             stdDao.updateReqItemResult(result);
             approvedBySe.merge(itemSe, 1, Integer::sum);
@@ -381,7 +552,7 @@ public class StdRequestService {
     /** 반려 (사유 필수) */
     @Transactional
     public BaseMap reject(Object reqSn, String reason, String userId) {
-        BaseMap req = getReqOrThrow(reqSn);
+        BaseMap req = lockReq(reqSn);
         chatService.checkManager(userId, req.get("projectId"));
         checkStatus(req, "WAIT");
         if (reason == null || reason.isBlank()) {
@@ -439,6 +610,25 @@ public class StdRequestService {
                 "처리자 " + req.get("aprvrNm") + (req.get("rjctRsn") != null ? " · 사유 : " + req.get("rjctRsn") : ""),
                 "/chat/ChatRoom", Map.of("channelId", str(req.get("channelId"))));
         return new BaseMap().set("reqNo", req.get("reqNo")).set("sttsCd", req.get("sttsCd"));
+    }
+
+    /**
+     * 승인 직전 중복 재확인 : 제출한 뒤 다른 신청 승인 · 직접 등록 · 가져오기로 같은 약어(도메인은 이름도)가 생겼을 수 있다.
+     * 그대로 넣으면 유니크 인덱스 오류로 승인 전체가 실패하므로, 어떤 항목이 겹치는지 알려 주고 멈춘다 (아무것도 반영하지 않음)
+     */
+    private void checkStillNew(BaseMap item, Object projectId) {
+        String itemSe = str(item.get("itemSe"));
+        String koNm = str(item.get("koNm"));
+        String abbr = str(item.get("engAbbrNm"));
+        if (histWriter.existsAbbr(itemSe, abbr, projectId)) {
+            throw new IllegalStateException(String.format(
+                    "%s %s(%s) 의 영문약어가 그사이 이미 등록되었습니다. 이 항목을 반려하거나 신청을 반려한 뒤 다시 신청해 주세요.",
+                    seNm(itemSe), koNm, abbr));
+        }
+        if ("DOMAIN".equals(itemSe) && histWriter.existsDomainNm(koNm, projectId)) {
+            throw new IllegalStateException(String.format(
+                    "도메인명 %s 이(가) 그사이 이미 등록되었습니다. 이 항목을 반려하거나 신청을 반려한 뒤 다시 신청해 주세요.", koNm));
+        }
     }
 
     /** 승인된 항목을 신청 프로젝트의 표준사전에 등록하고 표준 ID 를 돌려준다. */
@@ -521,9 +711,14 @@ public class StdRequestService {
 
     /* ═══════════════ 조회 ═══════════════ */
 
-    public BaseMap getRequest(Object reqSn) {
+    /** 신청 상세 (초안 수정 · 건별 승인 팝업) : 신청자 본인이나 그 프로젝트의 표준관리자만 */
+    public BaseMap getRequest(Object reqSn, String userId) {
+        BaseMap req = getReqOrThrow(reqSn);
+        if (!userId.equals(req.get("reqUserId")) && !chatService.isManager(userId, req.get("projectId"))) {
+            throw new IllegalStateException("이 신청을 볼 수 있는 권한이 없습니다.");
+        }
         return new BaseMap()
-                .set("req", getReqOrThrow(reqSn))
+                .set("req", req)
                 .set("items", getItems(reqSn));
     }
 
@@ -542,9 +737,10 @@ public class StdRequestService {
         for (int i = 0; i < items.size(); i++) {
             BaseMap item = items.get(i);
             String note = str(item.get("note"));
-            String tone = str(item.get("engAbbrNm")).isEmpty() || !note.isEmpty() ? "warn" : null;
+            String missing = missingText(item, items);
+            String tone = !missing.isEmpty() || !note.isEmpty() ? "warn" : null;
             card.row(circled(i) + " " + seNm(str(item.get("itemSe"))),
-                    itemSummary(item) + (note.isEmpty() ? "" : " · " + note), tone);
+                    itemSummary(item) + (note.isEmpty() ? "" : " · " + note) + (missing.isEmpty() ? "" : " · " + missing), tone);
         }
         card.row("중복·유사", similarSummary(items), similarTone(items));
 
@@ -597,7 +793,11 @@ public class StdRequestService {
         CardBuilder card = new CardBuilder(String.format("승인 요청 %s (%d건)", req.get("reqNo"), items.size()))
                 .row("신청자", req.get("reqUserNm") + " · " + (req.get("projectNm") != null ? req.get("projectNm") : req.get("channelNm")))
                 .row("대상", items.stream()
-                        .map(i -> "DOMAIN".equals(i.get("itemSe")) ? str(i.get("engAbbrNm")) : str(i.get("koNm")))
+                        .map(i -> switch (str(i.get("itemSe"))) {
+                            case "DOMAIN" -> str(i.get("engAbbrNm"));
+                            case "CODE" -> codeLabel(i);
+                            default -> str(i.get("koNm"));
+                        })
                         .collect(Collectors.joining(" / ")))
                 .row("검증", "중복 없음 · " + (similarCnt > 0 ? "유사 " + similarCnt + "건" : "유사 없음"),
                         similarCnt > 0 ? "warn" : "ok");
@@ -622,10 +822,14 @@ public class StdRequestService {
         String abbrText = abbr.isEmpty() ? "(약어 입력 필요)" : abbr;
 
         if ("DOMAIN".equals(item.get("itemSe"))) {
-            return abbrText + " (" + koNm + ") · " + ("N".equals(item.get("newYn")) ? "재사용" : "신규");
+            return abbrText + " (" + koNm + ")" + (str(item.get("dataType")).isEmpty() ? "" : " " + item.get("dataType"))
+                    + " · " + ("N".equals(item.get("newYn")) ? "재사용" : "신규");
         }
         if ("TERM".equals(item.get("itemSe"))) {
-            return koNm + " / " + abbrText;
+            return koNm + " / " + abbrText + ("N".equals(item.get("newYn")) ? " · 기존 용어" : "");
+        }
+        if ("CODE".equals(item.get("itemSe"))) {
+            return codeLabel(item);
         }
         return koNm + " / " + abbrText + (str(item.get("itemDc")).startsWith(COMMON_ADOPTED_PREFIX) ? " · 공통 표준" : " · 신규");
     }
@@ -657,7 +861,7 @@ public class StdRequestService {
     private void checkDuplicateAndSimilar(BaseMap item, Integer projectId) {
         String itemSe = str(item.get("itemSe"));
         String abbr = str(item.get("engAbbrNm"));
-        if ("DOMAIN".equals(itemSe)) {
+        if ("DOMAIN".equals(itemSe) || "CODE".equals(itemSe) || "N".equals(item.get("newYn"))) {
             return;
         }
 
@@ -717,6 +921,13 @@ public class StdRequestService {
                 .filter(i -> "DOMAIN".equals(i.get("itemSe")))
                 .map(i -> str(i.get("engAbbrNm")).toUpperCase())
                 .toList();
+        BaseMap codeTerm = items.stream().filter(i -> "TERM".equals(i.get("itemSe"))).findFirst().orElse(null);
+        String codeTermId = null;
+        if (codeTerm != null && "N".equals(codeTerm.get("newYn"))) {
+            BaseMap term = stdDao.getTermByAbbr(new BaseMap().set("abbr", codeTerm.get("engAbbrNm")).set("projectId", projectId));
+            codeTermId = term == null ? null : str(term.get("termId"));
+        }
+        List<String> codeVls = new ArrayList<>();
 
         for (int i = 0; i < items.size(); i++) {
             BaseMap item = items.get(i);
@@ -725,6 +936,31 @@ public class StdRequestService {
             String abbr = str(item.get("engAbbrNm"));
             boolean isNew = !"N".equals(item.get("newYn"));
             List<String> messages = new ArrayList<>();
+
+            // 코드값 : 코드명 · 코드값 필수, 같은 신청 · 기존 코드값과 겹치지 않게
+            if ("CODE".equals(itemSe)) {
+                if (codeTerm == null) {
+                    messages.add("코드값을 붙일 용어 없음");
+                }
+                if (str(item.get("koNm")).isEmpty()) {
+                    messages.add("코드명 미입력");
+                }
+                if (abbr.isEmpty()) {
+                    messages.add("코드값 미입력");
+                } else if (abbr.length() > CODE_VL_MAX) {
+                    messages.add("코드값 " + CODE_VL_MAX + "자 초과");
+                } else if (codeVls.contains(abbr)) {
+                    messages.add("코드값 " + abbr + " 중복");
+                } else if (codeTermId != null && stdDao.countCodeVal(new BaseMap()
+                        .set("projectId", projectId).set("termId", codeTermId).set("codeVl", abbr)) > 0) {
+                    messages.add("코드값 " + abbr + " 이미 등록됨");
+                }
+                codeVls.add(abbr);
+                if (!messages.isEmpty()) {
+                    errors.add(new BaseMap().set("label", label).set("message", String.join(", ", messages)));
+                }
+                continue;
+            }
 
             if (str(item.get("koNm")).isEmpty()) {
                 messages.add("명칭 미입력");
@@ -783,15 +1019,57 @@ public class StdRequestService {
 
     /* ═══════════════ 요청 해석 ═══════════════ */
 
+    /**
+     * 신청 해석 결과
+     *   type     : AUTO(유형 생략 : 글자 수로 단어 / 용어) · WORD · TERM · DOMAIN · CODE
+     *   dataType : 도메인 데이터 타입 (VARCHAR(8) 등)
+     *   codes    : 코드값 [코드값, 코드명]
+     */
+    record ParsedRequest(String type, String koName, String abbrHint, String dataType, List<String[]> codes) {
+    }
+
     /** @return [한글명, 영문약어 힌트(없으면 null)] */
     static String[] parseRequest(String text) {
+        ParsedRequest parsed = parse(text);
+        return new String[]{parsed.koName(), parsed.abbrHint()};
+    }
+
+    static ParsedRequest parse(String text) {
         String value = text == null ? "" : text.trim();
+        String type = "AUTO";
         String abbrHint = null;
+        String dataType = null;
+        List<String[]> codes = new ArrayList<>();
         StringBuilder koName = new StringBuilder();
 
         if (value.startsWith("/신청")) {
-            for (String token : value.substring(3).trim().split("\\s+")) {
+            String body = value.substring(3).trim();
+            Matcher typeMatcher = TYPE_PREFIX.matcher(body);
+            if (typeMatcher.find()) {
+                type = TYPE_SE.get(typeMatcher.group(1));
+                body = body.substring(typeMatcher.end()).trim();
+            }
+            if ("CODE".equals(type)) {
+                Matcher pair = CODE_PAIR.matcher(body);
+                int first = -1;
+                while (pair.find()) {
+                    if (first < 0) {
+                        first = pair.start();
+                    }
+                    codes.add(new String[]{pair.group(1).trim(), pair.group(2).trim()});
+                }
+                if (first >= 0) {
+                    body = body.substring(0, first).trim();
+                }
+            }
+            for (String token : body.split("\\s+")) {
                 if (token.isEmpty()) {
+                    continue;
+                }
+                // 도메인 데이터 타입 : 괄호가 있거나 약어 다음에 오는 타입 이름 (DATE 하나만 적으면 약어로 본다)
+                if ("DOMAIN".equals(type) && dataType == null && DATA_TYPE_TOKEN.matcher(token).matches()
+                        && (abbrHint != null || token.contains("("))) {
+                    dataType = token.toUpperCase();
                     continue;
                 }
                 if (abbrHint == null && ABBR_TOKEN.matcher(token).matches()) {
@@ -805,8 +1083,12 @@ public class StdRequestService {
             }
         } else {
             Matcher matcher = NATURAL_NAME.matcher(value);
+            Matcher domainMatcher = NATURAL_DOMAIN.matcher(value);
             if (matcher.find()) {
                 koName.append(lastNounPhrase(matcher.group(1)));
+            } else if (domainMatcher.find()) {
+                type = "DOMAIN";
+                koName.append(lastNounPhrase(domainMatcher.group(1)));
             } else if (value.replaceAll("\\s", "").matches("[가-힣]{1,15}")) {
                 koName.append(value.replaceAll("\\s", ""));
             }
@@ -815,7 +1097,7 @@ public class StdRequestService {
                 abbrHint = abbrMatcher.group();
             }
         }
-        return new String[]{koName.toString(), abbrHint};
+        return new ParsedRequest(type, koName.toString(), abbrHint, dataType, codes);
     }
 
     /** "고객 관리 화면에 쓸 고객 등록일시" → "고객등록일시" (조사로 끝나는 어절 앞에서 멈춤, 최대 3어절) */
@@ -940,6 +1222,16 @@ public class StdRequestService {
                 .set("note", null);
     }
 
+    /**
+     * 상태를 바꾸는 처리(초안 수정 · 취소 · 제출 · 승인 · 반려) 첫머리 : 신청 행을 트랜잭션 끝까지 잠근 뒤 읽는다.
+     * 두 사람이 같은 신청을 동시에 처리하면 나중 요청은 앞 요청이 끝날 때까지 기다렸다가
+     * 바뀐 상태를 읽어 checkStatus 에서 "이미 처리된 신청입니다." 로 막힌다 (중복 등록 방지)
+     */
+    private BaseMap lockReq(Object reqSn) {
+        stdDao.lockReq(new BaseMap().set("reqSn", reqSn));
+        return getReqOrThrow(reqSn);
+    }
+
     private BaseMap getReqOrThrow(Object reqSn) {
         BaseMap req = stdDao.getReq(new BaseMap().set("reqSn", reqSn));
         if (req == null) {
@@ -990,7 +1282,7 @@ public class StdRequestService {
 
     private static String countText(Map<String, Integer> countBySe) {
         List<String> parts = new ArrayList<>();
-        for (String itemSe : List.of("WORD", "TERM", "DOMAIN")) {
+        for (String itemSe : List.of("WORD", "TERM", "DOMAIN", "CODE")) {
             if (countBySe.containsKey(itemSe)) {
                 parts.add(shortSeNm(itemSe) + " " + countBySe.get(itemSe));
             }
@@ -1002,7 +1294,8 @@ public class StdRequestService {
         return switch (itemSe) {
             case "DOMAIN" -> 0;
             case "WORD" -> 1;
-            default -> 2;
+            case "TERM" -> 2;
+            default -> 3;   // 코드값은 용어가 정해진 뒤
         };
     }
 
@@ -1011,6 +1304,7 @@ public class StdRequestService {
             case "WORD" -> "표준단어";
             case "TERM" -> "표준용어";
             case "DOMAIN" -> "도메인";
+            case "CODE" -> "코드값";
             default -> itemSe;
         };
     }
@@ -1020,8 +1314,43 @@ public class StdRequestService {
             case "WORD" -> "단어";
             case "TERM" -> "용어";
             case "DOMAIN" -> "도메인";
+            case "CODE" -> "코드값";
             default -> itemSe;
         };
+    }
+
+    /**
+     * 초안 카드에 붙이는 "OO 입력 필요" : 저장된 값에서 매번 계산한다 (초안 수정 저장 때 NOTE 가 지워져도 남도록)
+     * 기준은 jas-front chat-util.js missingFields 와 같다. 약어 형식 · 중복은 접수 때 validate 가 본다
+     */
+    private static String missingText(BaseMap item, List<BaseMap> items) {
+        String itemSe = str(item.get("itemSe"));
+        boolean isNew = !"N".equals(item.get("newYn"));
+        // 영문약어 · 코드값 · 코드명이 비면 요약(itemSummary · codeLabel)에 이미 "(… 입력 필요)"로 나온다
+        List<String> fields = new ArrayList<>();
+        if (!"CODE".equals(itemSe)) {
+            if ("TERM".equals(itemSe) && str(item.get("dmnAbbr")).isEmpty()
+                    && items.stream().noneMatch(i -> "DOMAIN".equals(i.get("itemSe")) && !str(i.get("engAbbrNm")).isEmpty())) {
+                fields.add("도메인");
+            }
+            if ("DOMAIN".equals(itemSe) && isNew && str(item.get("dataType")).isEmpty()) {
+                fields.add("데이터 타입");
+            }
+            if (isNew && str(item.get("itemDc")).isEmpty()) {
+                fields.add("설명");
+            }
+        }
+        return fields.isEmpty() ? "" : String.join(" · ", fields) + " 입력 필요";
+    }
+
+    /** 코드값 표시 : M : 남자 */
+    private static String codeLabel(BaseMap item) {
+        String code = str(item.get("engAbbrNm"));
+        String name = str(item.get("koNm"));
+        if (code.isEmpty()) {
+            return "(코드값 입력 필요)" + (name.isEmpty() ? "" : " " + name);
+        }
+        return code + " : " + (name.isEmpty() ? "(코드명 입력 필요)" : name);
     }
 
     static String sttsNm(String sttsCd) {

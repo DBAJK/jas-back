@@ -25,6 +25,16 @@ public interface StdManageDao {
 
     BaseMap getDomain(BaseMap body);
 
+    BaseMap getDomainDuplicate(BaseMap body);
+
+    int insertDomain(BaseMap body);
+
+    int updateDomain(BaseMap body);
+
+    int deleteDomain(BaseMap body);
+
+    int countDomainTerm(BaseMap body);
+
     int insertTerm(BaseMap body);
 
     int updateTerm(BaseMap body);
