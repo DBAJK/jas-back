@@ -1,0 +1,569 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.erd.dao.ErdDao">
+
+    <!-- ───────── 조회 : 프로젝트의 ERD 한 장 ───────── -->
+    <select id="selectErdByProject">
+        /* selectErdByProject */
+        SELECT
+            ERD_ID
+            , PROJECT_ID
+            , DBMS_CD
+            , VERSION
+        FROM
+            T_ERD
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND DEL_YN = 'N'
+    </select>
+
+    <select id="selectErdSubjectList">
+        /* selectErdSubjectList */
+        SELECT
+            SUBJECT_ID
+            , SUBJECT_NM
+            , COLOR
+            , POS_X
+            , POS_Y
+            , WIDTH
+            , HEIGHT
+        FROM
+            T_ERD_SUBJECT
+        WHERE
+            ERD_ID = #{erdId}
+        ORDER BY
+            POS_Y, POS_X, SUBJECT_NM
+    </select>
+
+    <select id="selectErdTableList">
+        /* selectErdTableList */
+        SELECT
+            TABLE_ID
+            , SUBJECT_ID
+            , TABLE_NM
+            , TABLE_LGC_NM
+            , TABLE_DC
+            , POS_X
+            , POS_Y
+        FROM
+            T_ERD_TABLE
+        WHERE
+            ERD_ID = #{erdId}
+        ORDER BY
+            POS_Y, POS_X, TABLE_NM
+    </select>
+
+    <select id="selectErdColumnList">
+        /* selectErdColumnList */
+        SELECT
+            C.COLUMN_ID
+            , C.TABLE_ID
+            , C.COLUMN_NM
+            , C.COLUMN_LGC_NM
+            , C.COLUMN_DC
+            , C.DATA_TYPE
+            , C.DATA_LEN
+            , C.PK_YN
+            , C.NN_YN
+            , C.UQ_YN
+            , C.AI_YN
+            , C.FK_YN
+            , C.DEFAULT_VAL
+            , C.COLUMN_ORD
+        FROM
+            T_ERD_COLUMN C
+            JOIN T_ERD_TABLE T
+                ON T.TABLE_ID = C.TABLE_ID
+        WHERE
+            T.ERD_ID = #{erdId}
+        ORDER BY
+            C.TABLE_ID, C.COLUMN_ORD
+    </select>
+
+    <select id="selectErdRelationList">
+        /* selectErdRelationList */
+        SELECT
+            REL_ID
+            , PARENT_TABLE_ID
+            , CHILD_TABLE_ID
+            , SOURCE_HANDLE
+            , TARGET_HANDLE
+            , IDENTIFYING_YN
+            , CARDINALITY_CD
+            , PARENT_OPTIONAL_YN
+        FROM
+            T_ERD_RELATION
+        WHERE
+            ERD_ID = #{erdId}
+    </select>
+
+    <select id="selectErdRelationColumnList">
+        /* selectErdRelationColumnList */
+        SELECT
+            RC.REL_ID
+            , RC.PARENT_COLUMN_ID
+            , RC.CHILD_COLUMN_ID
+            , RC.COLUMN_ORD
+        FROM
+            T_ERD_RELATION_COLUMN RC
+            JOIN T_ERD_RELATION R
+                ON R.REL_ID = RC.REL_ID
+        WHERE
+            R.ERD_ID = #{erdId}
+        ORDER BY
+            RC.REL_ID, RC.COLUMN_ORD
+    </select>
+
+    <!-- ───────── 저장 ───────── -->
+    <!-- 새 ERD : 이름은 프로젝트명으로 시작한다. 프로젝트가 없으면 0건이 들어간다 -->
+    <insert id="insertErd">
+        /* insertErd */
+        INSERT INTO T_ERD (
+            ERD_ID
+            , PROJECT_ID
+            , ERD_NM
+            , DBMS_CD
+            , VERSION
+            , CRT_DT
+            , CREATR_ID
+            , MDFCN_DT
+            , MDFR_ID
+        )
+        SELECT
+            #{erdId}
+            , P.PROJECT_ID
+            , P.PROJECT_NM
+            , #{dbmsCd}
+            , 1
+            , CURRENT_DATE
+            , #{loginUserId}
+            , CURRENT_DATE
+            , #{loginUserId}
+        FROM
+            T_PROJECT P
+        WHERE
+            P.PROJECT_ID = #{projectId}::INTEGER
+            AND P.DEL_YN = 'N'
+    </insert>
+
+    <!-- 버전이 같을 때만 수정 : 0건이면 다른 사람이 먼저 저장한 것 -->
+    <update id="updateErd">
+        /* updateErd */
+        UPDATE
+            T_ERD
+        SET
+            DBMS_CD = #{dbmsCd}
+            , VERSION = VERSION + 1
+            , MDFCN_DT = CURRENT_DATE
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            ERD_ID = #{erdId}
+            AND VERSION = #{version}
+    </update>
+
+    <!-- 테이블을 지우면 컬럼 / 관계 / 관계 컬럼은 ON DELETE CASCADE 로 함께 지워진다 -->
+    <delete id="deleteErdTables">
+        /* deleteErdTables */
+        DELETE
+        FROM
+            T_ERD_TABLE
+        WHERE
+            ERD_ID = #{erdId}
+    </delete>
+
+    <!-- 주제 영역은 테이블을 모두 지운 뒤에 지운다 (테이블이 SUBJECT_ID 로 참조하므로 테이블 → 주제 영역 순서) -->
+    <delete id="deleteErdSubjects">
+        /* deleteErdSubjects */
+        DELETE
+        FROM
+            T_ERD_SUBJECT
+        WHERE
+            ERD_ID = #{erdId}
+    </delete>
+
+    <insert id="insertErdSubjects">
+        /* insertErdSubjects */
+        INSERT INTO T_ERD_SUBJECT (
+            SUBJECT_ID
+            , ERD_ID
+            , SUBJECT_NM
+            , COLOR
+            , POS_X
+            , POS_Y
+            , WIDTH
+            , HEIGHT
+        ) VALUES
+        <foreach collection="rows" item="data" separator=",">
+            (
+                #{data.subjectId}
+                , #{erdId}
+                , #{data.subjectNm}
+                , #{data.color}
+                , #{data.posX}::NUMERIC
+                , #{data.posY}::NUMERIC
+                , #{data.width}::NUMERIC
+                , #{data.height}::NUMERIC
+            )
+        </foreach>
+    </insert>
+
+    <insert id="insertErdTables">
+        /* insertErdTables */
+        INSERT INTO T_ERD_TABLE (
+            TABLE_ID
+            , ERD_ID
+            , SUBJECT_ID
+            , TABLE_NM
+            , TABLE_LGC_NM
+            , TABLE_DC
+            , POS_X
+            , POS_Y
+        ) VALUES
+        <foreach collection="rows" item="data" separator=",">
+            (
+                #{data.tableId}
+                , #{erdId}
+                , #{data.subjectId}
+                , #{data.tableNm}
+                , #{data.tableLgcNm}
+                , #{data.tableDc}
+                , #{data.posX}::NUMERIC
+                , #{data.posY}::NUMERIC
+            )
+        </foreach>
+    </insert>
+
+    <insert id="insertErdColumns">
+        /* insertErdColumns */
+        INSERT INTO T_ERD_COLUMN (
+            COLUMN_ID
+            , TABLE_ID
+            , COLUMN_NM
+            , COLUMN_LGC_NM
+            , COLUMN_DC
+            , DATA_TYPE
+            , DATA_LEN
+            , PK_YN
+            , NN_YN
+            , UQ_YN
+            , AI_YN
+            , FK_YN
+            , DEFAULT_VAL
+            , COLUMN_ORD
+        ) VALUES
+        <foreach collection="rows" item="data" separator=",">
+            (
+                #{data.columnId}
+                , #{data.tableId}
+                , #{data.columnNm}
+                , #{data.columnLgcNm}
+                , #{data.columnDc}
+                , #{data.dataType}
+                , #{data.dataLen}
+                , #{data.pkYn}
+                , #{data.nnYn}
+                , #{data.uqYn}
+                , #{data.aiYn}
+                , #{data.fkYn}
+                , #{data.defaultVal}
+                , #{data.columnOrd}
+            )
+        </foreach>
+    </insert>
+
+    <insert id="insertErdRelations">
+        /* insertErdRelations */
+        INSERT INTO T_ERD_RELATION (
+            REL_ID
+            , ERD_ID
+            , PARENT_TABLE_ID
+            , CHILD_TABLE_ID
+            , SOURCE_HANDLE
+            , TARGET_HANDLE
+            , IDENTIFYING_YN
+            , CARDINALITY_CD
+            , PARENT_OPTIONAL_YN
+        ) VALUES
+        <foreach collection="rows" item="data" separator=",">
+            (
+                #{data.relId}
+                , #{erdId}
+                , #{data.parentTableId}
+                , #{data.childTableId}
+                , #{data.sourceHandle}
+                , #{data.targetHandle}
+                , #{data.identifyingYn}
+                , #{data.cardinalityCd}
+                , #{data.parentOptionalYn}
+            )
+        </foreach>
+    </insert>
+
+    <insert id="insertErdRelationColumns">
+        /* insertErdRelationColumns */
+        INSERT INTO T_ERD_RELATION_COLUMN (
+            REL_ID
+            , PARENT_COLUMN_ID
+            , CHILD_COLUMN_ID
+            , COLUMN_ORD
+        ) VALUES
+        <foreach collection="rows" item="data" separator=",">
+            (
+                #{data.relId}
+                , #{data.parentColumnId}
+                , #{data.childColumnId}
+                , #{data.columnOrd}
+            )
+        </foreach>
+    </insert>
+
+    <!-- ───────── 저장 이력 = 커밋 ───────── -->
+    <!-- ERD 한 장에 대한 저장(커밋/브랜치 갱신)을 한 줄로 세운다 : 같은 ERD 를 동시에 저장하지 못하게 행을 잠근다 -->
+    <select id="lockErd">
+        /* lockErd */
+        SELECT
+            ERD_ID
+        FROM
+            T_ERD
+        WHERE
+            ERD_ID = #{erdId}
+        FOR UPDATE
+    </select>
+
+    <!-- 다음 커밋 번호 (ERD 안에서 1 씩 늘어난다) -->
+    <select id="selectNextErdCommitNo">
+        /* selectNextErdCommitNo */
+        SELECT
+            COALESCE(MAX(VERSION), 0) + 1 AS COMMIT_NO
+        FROM
+            T_ERD_HISTORY
+        WHERE
+            ERD_ID = #{erdId}
+    </select>
+
+    <insert id="insertErdHistory">
+        /* insertErdHistory */
+        INSERT INTO T_ERD_HISTORY (
+            HISTORY_ID
+            , ERD_ID
+            , PARENT_ID
+            , MERGE_PARENT_ID
+            , BRANCH_ID
+            , VERSION
+            , MEMO
+            , SUBJECT_CNT
+            , TABLE_CNT
+            , RELATION_CNT
+            , SNAPSHOT
+            , CRT_DT
+            , CREATR_ID
+        ) VALUES (
+            #{historyId}
+            , #{erdId}
+            , #{parentId}
+            , #{mergeParentId}
+            , #{branchId}
+            , #{commitNo}::INTEGER
+            , #{memo}
+            , #{subjectCnt}::INTEGER
+            , #{tableCnt}::INTEGER
+            , #{relationCnt}::INTEGER
+            , #{snapshot}
+            , CURRENT_TIMESTAMP
+            , #{loginUserId}
+        )
+    </insert>
+
+    <!-- 목록(그래프)에는 스냅샷(본문)을 싣지 않는다 -->
+    <select id="selectErdHistoryList">
+        /* selectErdHistoryList */
+        SELECT
+            H.HISTORY_ID
+            , H.PARENT_ID
+            , H.MERGE_PARENT_ID
+            , H.BRANCH_ID
+            , H.VERSION
+            , H.MEMO
+            , H.SUBJECT_CNT
+            , H.TABLE_CNT
+            , H.RELATION_CNT
+            , TO_CHAR(H.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+            , H.CREATR_ID
+            , U.USER_NM AS CREATR_NM
+        FROM
+            T_ERD_HISTORY H
+            LEFT JOIN T_USER U
+                ON U.USER_ID = H.CREATR_ID
+        WHERE
+            H.ERD_ID = #{erdId}
+        ORDER BY
+            H.VERSION DESC
+    </select>
+
+    <select id="selectErdHistory">
+        /* selectErdHistory */
+        SELECT
+            HISTORY_ID
+            , VERSION
+            , MEMO
+            , SNAPSHOT
+        FROM
+            T_ERD_HISTORY
+        WHERE
+            ERD_ID = #{erdId}
+            AND HISTORY_ID = #{historyId}
+    </select>
+
+    <!-- 스냅샷 없이 커밋이 있는지만 확인 -->
+    <select id="selectErdCommit">
+        /* selectErdCommit */
+        SELECT
+            HISTORY_ID
+            , VERSION
+        FROM
+            T_ERD_HISTORY
+        WHERE
+            ERD_ID = #{erdId}
+            AND HISTORY_ID = #{historyId}
+    </select>
+
+    <select id="selectLastErdHistory">
+        /* selectLastErdHistory */
+        SELECT
+            HISTORY_ID
+        FROM
+            T_ERD_HISTORY
+        WHERE
+            ERD_ID = #{erdId}
+        ORDER BY
+            VERSION DESC
+        LIMIT 1
+    </select>
+
+    <!-- 브랜치 기능이 생기기 전에 쌓인 이력을 main 브랜치의 일직선 커밋으로 잇는다 (바로 앞 버전이 부모) -->
+    <update id="linkLegacyHistory">
+        /* linkLegacyHistory */
+        UPDATE
+            T_ERD_HISTORY H
+        SET
+            BRANCH_ID = #{branchId}
+            , PARENT_ID = P.PREV_ID
+        FROM
+            (
+                SELECT
+                    HISTORY_ID
+                    , LAG(HISTORY_ID) OVER (ORDER BY VERSION) AS PREV_ID
+                FROM
+                    T_ERD_HISTORY
+                WHERE
+                    ERD_ID = #{erdId}
+            ) P
+        WHERE
+            H.HISTORY_ID = P.HISTORY_ID
+            AND H.ERD_ID = #{erdId}
+            AND H.BRANCH_ID IS NULL
+    </update>
+
+    <!-- ───────── 브랜치 ───────── -->
+    <select id="selectErdBranchList">
+        /* selectErdBranchList */
+        SELECT
+            B.BRANCH_ID
+            , B.BRANCH_NM
+            , B.HEAD_COMMIT_ID
+            , B.MAIN_YN
+            , TO_CHAR(B.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+            , B.CREATR_ID
+            , U.USER_NM AS CREATR_NM
+        FROM
+            T_ERD_BRANCH B
+            LEFT JOIN T_USER U
+                ON U.USER_ID = B.CREATR_ID
+        WHERE
+            B.ERD_ID = #{erdId}
+        ORDER BY
+            B.MAIN_YN DESC, B.CRT_DT, B.BRANCH_NM
+    </select>
+
+    <select id="selectErdBranch">
+        /* selectErdBranch */
+        SELECT
+            BRANCH_ID
+            , BRANCH_NM
+            , HEAD_COMMIT_ID
+            , MAIN_YN
+        FROM
+            T_ERD_BRANCH
+        WHERE
+            ERD_ID = #{erdId}
+            AND BRANCH_ID = #{branchId}
+    </select>
+
+    <select id="selectErdMainBranch">
+        /* selectErdMainBranch */
+        SELECT
+            BRANCH_ID
+            , BRANCH_NM
+            , HEAD_COMMIT_ID
+            , MAIN_YN
+        FROM
+            T_ERD_BRANCH
+        WHERE
+            ERD_ID = #{erdId}
+            AND MAIN_YN = 'Y'
+    </select>
+
+    <select id="selectErdBranchByName">
+        /* selectErdBranchByName */
+        SELECT
+            BRANCH_ID
+        FROM
+            T_ERD_BRANCH
+        WHERE
+            ERD_ID = #{erdId}
+            AND LOWER(BRANCH_NM) = LOWER(#{branchNm})
+    </select>
+
+    <insert id="insertErdBranch">
+        /* insertErdBranch */
+        INSERT INTO T_ERD_BRANCH (
+            BRANCH_ID
+            , ERD_ID
+            , BRANCH_NM
+            , HEAD_COMMIT_ID
+            , MAIN_YN
+            , CRT_DT
+            , CREATR_ID
+        ) VALUES (
+            #{branchId}
+            , #{erdId}
+            , #{branchNm}
+            , #{headCommitId}
+            , #{mainYn}
+            , CURRENT_TIMESTAMP
+            , #{loginUserId}
+        )
+    </insert>
+
+    <update id="updateErdBranchHead">
+        /* updateErdBranchHead */
+        UPDATE
+            T_ERD_BRANCH
+        SET
+            HEAD_COMMIT_ID = #{headCommitId}
+        WHERE
+            BRANCH_ID = #{branchId}
+    </update>
+
+    <!-- 브랜치만 지운다 (커밋은 남는다. 어떤 브랜치 끝에서도 이어지지 않는 커밋은 그래프에 나오지 않는다) -->
+    <delete id="deleteErdBranch">
+        /* deleteErdBranch */
+        DELETE
+        FROM
+            T_ERD_BRANCH
+        WHERE
+            ERD_ID = #{erdId}
+            AND BRANCH_ID = #{branchId}
+            AND MAIN_YN = 'N'
+    </delete>
+</mapper>
