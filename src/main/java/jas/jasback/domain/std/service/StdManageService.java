@@ -335,22 +335,38 @@ public class StdManageService {
         return new BaseMap().set("res", stdManageDao.deleteDomain(param));
     }
 
-    private BaseMap normalizeDomain(Map<?, ?> body) {
-        String dataType = str(body.get("dataType")).toUpperCase().replaceAll("\\s", "");
-        Integer dataLen = null;
-        Integer dataScale = null;
-        java.util.regex.Matcher len = DATA_TYPE.matcher(dataType);
-        if (len.matches() && len.group(2) != null) {
-            dataLen = Integer.valueOf(len.group(2));
-            dataScale = len.group(3) != null ? Integer.valueOf(len.group(3)) : null;
+    /** 데이터 타입 정리 : 대문자, 괄호 · 쉼표 주변 공백 제거 (DOUBLE PRECISION 처럼 이름 안의 공백은 한 칸으로 둔다) */
+    public static String normalizeDataType(Object value) {
+        return str(value).toUpperCase().trim()
+                .replaceAll("\\s+", " ")
+                .replaceAll("\\s*\\(\\s*", "(")
+                .replaceAll("\\s*,\\s*", ",")
+                .replaceAll("\\s*\\)", ")");
+    }
+
+    public static boolean isValidDataType(String dataType) {
+        return DATA_TYPE.matcher(dataType).matches();
+    }
+
+    /** 데이터 타입의 길이 · 소수 : VARCHAR(8) → [8, null], NUMERIC(15,2) → [15, 2], TIMESTAMP → [null, null] */
+    public static Integer[] dataLenScale(String dataType) {
+        java.util.regex.Matcher m = DATA_TYPE.matcher(dataType);
+        if (!m.matches() || m.group(2) == null) {
+            return new Integer[]{null, null};
         }
+        return new Integer[]{Integer.valueOf(m.group(2)), m.group(3) != null ? Integer.valueOf(m.group(3)) : null};
+    }
+
+    private BaseMap normalizeDomain(Map<?, ?> body) {
+        String dataType = normalizeDataType(body.get("dataType"));
+        Integer[] len = dataLenScale(dataType);
         return new BaseMap()
                 .set("dmnId", nullIfBlank(body.get("dmnId")))
                 .set("dmnNm", str(body.get("dmnNm")))
                 .set("dmnAbbr", str(body.get("dmnAbbr")).toUpperCase())
                 .set("dataType", dataType)
-                .set("dataLen", dataLen)
-                .set("dataScale", dataScale)
+                .set("dataLen", len[0])
+                .set("dataScale", len[1])
                 .set("dmnDc", nullIfBlank(body.get("dmnDc")))
                 .set("dmnGroupNm", nullIfBlank(body.get("dmnGroupNm")));
     }

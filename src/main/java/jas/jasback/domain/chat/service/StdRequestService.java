@@ -4,6 +4,7 @@ import jas.jasback.com.BaseMap;
 import jas.jasback.domain.ntf.service.NtfService;
 import jas.jasback.domain.chat.dao.StdDao;
 import jas.jasback.domain.std.service.StdJsHistWriter;
+import jas.jasback.domain.std.service.StdManageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -306,11 +307,11 @@ public class StdRequestService {
 
         Map<String, BaseMap> itemMap = new HashMap<>();
         int nextSn = 1;
-        boolean hasCodeTerm = false;
+        boolean codeReq = false;    // 코드 신청(코드값 항목이 있는 신청)에만 코드값 줄을 더할 수 있다
         for (BaseMap item : getItems(reqSn)) {
             itemMap.put(str(item.get("itemSn")), item);
             nextSn = Math.max(nextSn, Integer.parseInt(str(item.get("itemSn"))) + 1);
-            hasCodeTerm |= "CODE".equals(item.get("itemSe")) || "TERM".equals(item.get("itemSe"));
+            codeReq |= "CODE".equals(item.get("itemSe"));
         }
 
         for (Object editItem : editItems == null ? List.of() : editItems) {
@@ -322,7 +323,7 @@ public class StdRequestService {
 
             // 코드값 줄 추가 · 삭제 (코드 신청에서만)
             if (item == null) {
-                if ("CODE".equals(edit.get("itemSe")) && hasCodeTerm && !"Y".equals(edit.get("deleteYn"))) {
+                if ("CODE".equals(edit.get("itemSe")) && codeReq && !"Y".equals(edit.get("deleteYn"))) {
                     stdDao.insertReqItem(newItem("CODE", truncate(str(edit.get("koNm")), 200))
                             .set("engAbbrNm", code)
                             .set("itemDc", truncate(str(edit.get("itemDc")), 1000))
@@ -629,6 +630,12 @@ public class StdRequestService {
             throw new IllegalStateException(String.format(
                     "도메인명 %s 이(가) 그사이 이미 등록되었습니다. 이 항목을 반려하거나 신청을 반려한 뒤 다시 신청해 주세요.", koNm));
         }
+        // 용어의 도메인 : 같은 신청의 신규 도메인은 앞에서 먼저 등록된다. 그사이 지워졌으면 도메인 없는 용어가 생기므로 멈춘다
+        if ("TERM".equals(itemSe) && stdDao.getDomainByAbbr(new BaseMap().set("abbr", item.get("dmnAbbr")).set("projectId", projectId)) == null) {
+            throw new IllegalStateException(String.format(
+                    "용어 %s 의 도메인 %s 을(를) 찾을 수 없습니다. 그사이 삭제되었을 수 있습니다. 이 항목을 반려하거나 신청을 반려해 주세요.",
+                    koNm, str(item.get("dmnAbbr"))));
+        }
     }
 
     /** 승인된 항목을 신청 프로젝트의 표준사전에 등록하고 표준 ID 를 돌려준다. */
@@ -640,11 +647,15 @@ public class StdRequestService {
         switch (itemSe) {
             case "DOMAIN" -> {
                 String dmnId = stdDao.getNextDomainId(new BaseMap());
+                String dataType = StdManageService.normalizeDataType(item.get("dataType"));
+                Integer[] len = StdManageService.dataLenScale(dataType);   // 화면 표시명 '날짜(8)' 의 길이
                 stdDao.insertDomain(new BaseMap()
                         .set("dmnId", dmnId)
                         .set("dmnNm", koNm)
                         .set("dmnAbbr", abbr)
-                        .set("dataType", item.get("dataType"))
+                        .set("dataType", dataType)
+                        .set("dataLen", len[0])
+                        .set("dataScale", len[1])
                         .set("dmnDc", item.get("itemDc"))
                         .set("projectId", projectId)
                         .set("loginUserId", userId));
@@ -941,6 +952,9 @@ public class StdRequestService {
             if ("CODE".equals(itemSe)) {
                 if (codeTerm == null) {
                     messages.add("코드값을 붙일 용어 없음");
+                } else if (!isCodeTerm(codeTerm)) {
+                    // 코드 관리 탭은 코드성 용어만 보여 준다 (CodeValPanel · getCodeTermList 와 같은 기준)
+                    messages.add("용어 " + codeTerm.get("koNm") + " 이(가) 코드성 용어가 아님 (도메인 CD 또는 약어 _CD)");
                 }
                 if (str(item.get("koNm")).isEmpty()) {
                     messages.add("코드명 미입력");
@@ -982,8 +996,17 @@ public class StdRequestService {
                     messages.add("도메인 " + dmnAbbr + " 미등록");
                 }
             }
-            if ("DOMAIN".equals(itemSe) && isNew && str(item.get("dataType")).isEmpty()) {
-                messages.add("데이터 타입 미입력");
+            if ("DOMAIN".equals(itemSe) && isNew) {
+                String dataType = StdManageService.normalizeDataType(item.get("dataType"));
+                if (dataType.isEmpty()) {
+                    messages.add("데이터 타입 미입력");
+                } else if (!StdManageService.isValidDataType(dataType)) {
+                    messages.add("데이터 타입 형식 오류 (예: VARCHAR(20), NUMERIC(15,2), TIMESTAMP)");
+                }
+                if (!str(item.get("koNm")).isEmpty()
+                        && stdDao.getDomainByNm(new BaseMap().set("nm", item.get("koNm")).set("projectId", projectId)) != null) {
+                    messages.add("도메인명 " + item.get("koNm") + " 이미 사용 중");
+                }
             }
 
             if (isNew && !abbr.isEmpty()) {
@@ -1341,6 +1364,11 @@ public class StdRequestService {
             }
         }
         return fields.isEmpty() ? "" : String.join(" · ", fields) + " 입력 필요";
+    }
+
+    /** 코드성 용어 : 도메인 분류어가 CD 이거나 영문약어가 _CD 로 끝남 */
+    private static boolean isCodeTerm(BaseMap term) {
+        return "CD".equalsIgnoreCase(str(term.get("dmnAbbr"))) || str(term.get("engAbbrNm")).toUpperCase().endsWith("_CD");
     }
 
     /** 코드값 표시 : M : 남자 */
