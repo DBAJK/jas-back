@@ -133,6 +133,7 @@
             PU.USER_ID
             , U.USER_NM
             , A.AUTH_NM
+            , PU.PRJ_AUTH_CD
             , TO_CHAR(PU.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
         FROM
             T_PROJECT_USER PU
@@ -153,6 +154,7 @@
         T_PROJECT_USER (
             PROJECT_ID
             , USER_ID
+            , PRJ_AUTH_CD
             , CRT_DT
             , CREATR_ID
         ) VALUES
@@ -160,12 +162,23 @@
             (
                 #{projectId}::INTEGER
                 , #{data.userId}
+                , #{data.prjAuthCd}
                 , CURRENT_DATE
                 , #{loginUserId}
             )
         </foreach>
         ON CONFLICT (PROJECT_ID, USER_ID) DO NOTHING
     </insert>
+
+    <!-- 프로젝트 권한 (MNGR 표준관리자 / USER 사용자) -->
+    <update id="updateProjectUserAuth">
+        /* updateProjectUserAuth */
+        UPDATE T_PROJECT_USER
+        SET PRJ_AUTH_CD = #{prjAuthCd}
+        WHERE
+            PROJECT_ID = #{projectId}::INTEGER
+            AND USER_ID = #{userId}
+    </update>
 
     <delete id="deleteProjectUser">
         /* deleteProjectUser */

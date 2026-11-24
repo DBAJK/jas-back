@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
  * (ChatService 는 SimpMessagingTemplate 을 써서 STOMP 설정에서 바로 주입하면 순환 참조가 생긴다)
  *  - 프로젝트 채널 : 그 프로젝트에 속한 사용자만
  *  - 표준봇 DM     : 소유자만
- *  - 승인 채널     : 그 프로젝트의 표준관리자만 (T_STD_MNGR 등록자 + 프로젝트 구성원인 시스템 관리자, ChatDao.stdMngr)
+ *  - 승인 채널     : 그 프로젝트의 표준관리자만 (프로젝트 권한 MNGR, ChatDao.stdMngr)
  */
 @Component
 @RequiredArgsConstructor

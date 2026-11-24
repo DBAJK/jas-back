@@ -706,7 +706,7 @@ COMMIT;
 --   상태 : 미적용 (2026-10-27 작성)
 -- ═════════════════════════════════════════════════════════
 -- [6] 은 메뉴만 만들고 권한(T_MENU_AUTH)을 주지 않아 로그인 메뉴 목록에 나오지 않는다
--- 관리자(admin) 권한에 조회 · 등록 · 수정 · 삭제를 준다. 화면의 등록 · 수정 · 삭제 버튼은 프로젝트 표준관리자(T_STD_MNGR)에게만 보인다
+-- 관리자(admin) 권한에 조회 · 등록 · 수정 · 삭제를 준다. 화면의 등록 · 수정 · 삭제 버튼은 프로젝트 표준관리자(T_PROJECT_USER.PRJ_AUTH_CD = MNGR)에게만 보인다
 BEGIN;
 
 INSERT INTO T_MENU_AUTH (AUTH_ID, MENU_ID, C_YN, R_YN, U_YN, D_YN, CREATR_ID, MDFR_ID)

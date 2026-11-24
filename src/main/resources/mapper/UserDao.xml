@@ -110,7 +110,7 @@
                 AND U.AUTH_ID = #{authId}
             </if>
         ORDER BY
-            U.USER_ID
+            U.USER_NM, U.USER_ID
     </select>
 
     <update id="updateUserAuth">
