@@ -566,4 +566,36 @@
             AND BRANCH_ID = #{branchId}
             AND MAIN_YN = 'N'
     </delete>
+
+    <!-- ───────── 표준 : ERD 컬럼 검증 기준 (T_JS_STD_* 확정 영역, 최신 차수 · 폐기되지 않은 것) ───────── -->
+    <select id="selectStdTermList">
+        /* selectStdTermList */
+        SELECT
+            T.TERM_ID
+            , T.TERM_NM
+            , T.ENG_ABBR_NM
+            , T.CMPS_WORD_NM
+            , T.STTS_CD
+            , T.PRVC_YN
+            , T.ENCPT_YN
+            , T.DMN_ID
+            , D.DMN_NM
+            , D.DATA_TYPE
+            , D.DATA_LEN
+            , D.DATA_SCALE
+        FROM
+            T_JS_STD_TERM T
+            LEFT JOIN T_JS_STD_DOMAIN D
+                ON D.PROJECT_ID = T.PROJECT_ID
+                AND D.DMN_ID = T.DMN_ID
+                AND D.LTST_YN = 'Y'
+        WHERE
+            T.PROJECT_ID = #{projectId}::INTEGER
+            AND T.LTST_YN = 'Y'
+            AND T.STTS_CD != 'DISUSE'
+        ORDER BY
+            T.TERM_NM
+            , T.ENG_ABBR_NM
+    </select>
+
 </mapper>

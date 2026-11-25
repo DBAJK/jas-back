@@ -3,6 +3,7 @@ package jas.jasback.domain.erd.controller;
 import jas.jasback.com.BaseMap;
 import jas.jasback.com.annotation.QueryParam;
 import jas.jasback.domain.erd.service.ErdService;
+import jas.jasback.domain.erd.service.ErdStandardService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/erd")
 public class ErdController {
     private final ErdService erdService;
+    private final ErdStandardService erdStandardService;
 
     // 프로젝트(projectId)의 ERD. 아직 저장한 적이 없으면 빈 객체
     @GetMapping()
@@ -57,6 +59,12 @@ public class ErdController {
     @PostMapping("/merge/forward")
     public BaseMap forwardBranch(@RequestBody BaseMap body) {
         return erdService.forwardBranch(body);
+    }
+
+    // 프로젝트 표준(표준용어 + 도메인) : 컬럼을 표준에서 고르고, 표준 외 컬럼을 표시하는 기준. enforced 가 false 면 표준이 없는 프로젝트
+    @GetMapping("/standard")
+    public BaseMap getStandard(@QueryParam BaseMap body) {
+        return erdStandardService.getStandard(body);
     }
 
     @PostMapping("/branch/delete")
