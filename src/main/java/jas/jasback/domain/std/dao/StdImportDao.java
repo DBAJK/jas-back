@@ -23,13 +23,15 @@ public interface StdImportDao {
 
     BaseMap getImport(BaseMap body);
 
-    int insertImportItem(BaseMap body);
+    int insertImportItems(BaseMap body);
 
-    BaseMap getSrcRow(BaseMap body);
+    List<BaseMap> getSrcRowList(BaseMap body);
 
-    int copyDomain(BaseMap body);
+    List<BaseMap> getJasKeyList(BaseMap body);
 
-    int copyWord(BaseMap body);
+    int copyDomains(BaseMap body);
 
-    int copyTerm(BaseMap body);
+    int copyWords(BaseMap body);
+
+    int copyTerms(BaseMap body);
 }

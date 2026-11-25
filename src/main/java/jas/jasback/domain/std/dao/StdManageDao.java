@@ -35,6 +35,8 @@ public interface StdManageDao {
 
     int countDomainTerm(BaseMap body);
 
+    List<BaseMap> getWordTermList(BaseMap body);
+
     int insertTerm(BaseMap body);
 
     int updateTerm(BaseMap body);

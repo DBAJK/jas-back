@@ -71,8 +71,43 @@ public class SecureController {
     public BaseMap updateFp(@RequestBody Map<String, Object> body,
                             @RequestAttribute("loginUserId") String loginUserId,
                             @RequestAttribute(value = "projectId", required = false) Integer projectId) {
-        menuAuth.require(loginUserId, "U", SCAN, RESULT);
+        menuAuth.require(loginUserId, "U", FP);     // 오탐 처리 · 해제는 오탐 관리 권한 (관리자)
         return secureService.updateFp(body, loginUserId, utilProject.require(projectId));
+    }
+
+    /* ───── 오탐 신청 : 결과를 볼 수 있으면 신청 · 취소, 처리는 오탐 관리 수정 권한 (관리자) ───── */
+
+    @PostMapping("/fp/req")
+    public BaseMap requestFp(@RequestBody Map<String, Object> body,
+                             @RequestAttribute("loginUserId") String loginUserId,
+                             @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        menuAuth.require(loginUserId, "R", SCAN, RESULT);
+        return secureService.requestFp(body, loginUserId, utilProject.require(projectId));
+    }
+
+    @PostMapping("/fp/req/cancel")
+    public BaseMap cancelFpReq(@RequestBody Map<String, Object> body,
+                               @RequestAttribute("loginUserId") String loginUserId,
+                               @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        menuAuth.require(loginUserId, "R", SCAN, RESULT);
+        return secureService.cancelFpReq(body, loginUserId, utilProject.require(projectId));
+    }
+
+    @GetMapping("/fp/req")
+    public List<BaseMap> getFpReqList(@RequestParam(defaultValue = "") String sttsCd,
+                                      @RequestParam(defaultValue = "") String keyword,
+                                      @RequestAttribute("loginUserId") String loginUserId,
+                                      @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        menuAuth.require(loginUserId, "R", FP);
+        return secureService.getFpReqList(sttsCd, keyword, utilProject.require(projectId));
+    }
+
+    @PostMapping("/fp/req/process")
+    public BaseMap processFpReq(@RequestBody Map<String, Object> body,
+                                @RequestAttribute("loginUserId") String loginUserId,
+                                @RequestAttribute(value = "projectId", required = false) Integer projectId) {
+        menuAuth.require(loginUserId, "U", FP);
+        return secureService.processFpReq(body, loginUserId, utilProject.require(projectId));
     }
 
     @GetMapping("/fp")

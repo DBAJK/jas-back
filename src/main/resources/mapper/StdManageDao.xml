@@ -200,6 +200,16 @@
             AND <include refid="jasWhere"><property name="alias" value="D"/></include>
     </update>
 
+    <select id="getWordTermList" resultType="BaseMap">
+        /* getWordTermList : 단어를 구성 단어로 쓰는 자체 표준 용어 (용어 약어를 _ 로 나눈 단어 중 하나가 이 약어) */
+        SELECT T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM
+        FROM T_STD_TERM T
+        WHERE
+            <include refid="jasWhere"><property name="alias" value="T"/></include>
+            AND POSITION('_' || UPPER(#{abbr}) || '_' IN '_' || UPPER(T.ENG_ABBR_NM) || '_') > 0
+        ORDER BY T.TERM_NM
+    </select>
+
     <select id="countDomainTerm" resultType="int">
         /* countDomainTerm : 도메인을 쓰는 용어 수 */
         SELECT COUNT(*) FROM T_STD_TERM WHERE DMN_ID = #{dmnId} AND USE_YN = 'Y'

@@ -44,4 +44,16 @@ public interface SecureDao {
     int deleteFp(BaseMap body);
 
     List<BaseMap> getFpList(BaseMap body);
+
+    BaseMap getFpReq(BaseMap body);
+
+    int upsertFpReq(BaseMap body);
+
+    int deleteFpReq(BaseMap body);
+
+    int processFpReq(BaseMap body);
+
+    List<BaseMap> getFpReqList(BaseMap body);
+
+    List<String> getFpManagerIdList(BaseMap body);
 }

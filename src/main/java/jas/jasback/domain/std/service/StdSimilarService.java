@@ -150,8 +150,8 @@ public class StdSimilarService {
     }
 
     private void requireManager(String userId, Integer projectId) {
-        if (!accessChecker.isManager(userId, projectId)) {
-            throw new IllegalStateException("이 프로젝트의 표준관리자만 처리할 수 있습니다.");
+        if (!accessChecker.canEditStd(userId, projectId)) {
+            throw new IllegalStateException("이 프로젝트의 표준관리자와 DB관리자만 처리할 수 있습니다.");
         }
     }
 

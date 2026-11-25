@@ -21,6 +21,10 @@ public interface ProjectDao {
 
     int countProjectUser(BaseMap body);
 
+    int countProjectAccess(BaseMap body);
+
+    int countDbAdmin(BaseMap body);
+
     List<BaseMap> selectProjectUserList(BaseMap body);
 
     int insertProjectUser(BaseMap body);

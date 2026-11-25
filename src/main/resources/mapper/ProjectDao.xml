@@ -94,24 +94,51 @@
     </update>
 
     <!-- 로그인 시 내려주는 내가 속한 프로젝트 (상단 프로젝트 선택 옵션) -->
+    <!-- DB관리자(시스템 권한 dbadmin) : 프로젝트에 속하지 않아도 모든 프로젝트의 표준사전을 보고 고친다 (승인은 그 프로젝트의 표준관리자만) -->
+    <sql id="isDbAdmin">
+        EXISTS (SELECT 1 FROM T_USER DU WHERE DU.USER_ID = #{userId} AND DU.AUTH_ID = 'dbadmin')
+    </sql>
+
     <select id="selectMyProjectList">
-        /* selectMyProjectList */
+        /* selectMyProjectList : 내가 속한 프로젝트 (DB관리자는 모든 프로젝트) */
         SELECT
             P.PROJECT_ID
             , P.PROJECT_NM
             , P.STATUS_CD
         FROM
             T_PROJECT P
-            JOIN T_PROJECT_USER PU
-                ON PU.PROJECT_ID = P.PROJECT_ID
-                AND PU.USER_ID = #{userId}
         WHERE
             P.DEL_YN = 'N'
+            AND (
+                EXISTS (SELECT 1 FROM T_PROJECT_USER PU WHERE PU.PROJECT_ID = P.PROJECT_ID AND PU.USER_ID = #{userId})
+                OR <include refid="isDbAdmin"/>
+            )
         ORDER BY
             P.PROJECT_NM, P.PROJECT_ID
     </select>
 
-    <!-- 요청 헤더 X-Project-Id 검사 : 삭제되지 않은 프로젝트에 속한 사용자인지 -->
+    <!-- 요청 헤더 X-Project-Id 검사 : 삭제되지 않은 프로젝트에 속한 사용자이거나 DB관리자인지 -->
+    <select id="countProjectAccess" resultType="int">
+        /* countProjectAccess */
+        SELECT
+            COUNT(*)
+        FROM
+            T_PROJECT P
+        WHERE
+            P.DEL_YN = 'N'
+            AND P.PROJECT_ID = #{projectId}
+            AND (
+                EXISTS (SELECT 1 FROM T_PROJECT_USER PU WHERE PU.PROJECT_ID = P.PROJECT_ID AND PU.USER_ID = #{userId})
+                OR <include refid="isDbAdmin"/>
+            )
+    </select>
+
+    <select id="countDbAdmin" resultType="int">
+        /* countDbAdmin */
+        SELECT CASE WHEN <include refid="isDbAdmin"/> THEN 1 ELSE 0 END
+    </select>
+
+    <!-- 채팅 채널 접근 : 삭제되지 않은 프로젝트에 속한 사용자인지 (DB관리자도 구성원이어야 한다) -->
     <select id="countProjectUser" resultType="int">
         /* countProjectUser */
         SELECT

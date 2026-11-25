@@ -48,8 +48,19 @@ public class ChatAccessChecker {
         }
     }
 
-    /** 표준관리자인지. projectId 가 null 이면 어느 프로젝트든 */
+    /** 표준관리자인지 (승인 · 반려는 이것만). projectId 가 null 이면 어느 프로젝트든 */
     public boolean isManager(String userId, Object projectId) {
         return chatDao.getManagerCount(new BaseMap().set("userId", userId).set("projectId", projectId)) > 0;
+    }
+
+    /** 그 프로젝트의 표준관리자 ID (알림 받는 사람) */
+    public java.util.List<String> managerIds(Object projectId) {
+        return chatDao.getManagerList(new BaseMap().set("projectId", projectId)).stream()
+                .map((m) -> String.valueOf(m.get("userId"))).toList();
+    }
+
+    /** 표준사전을 바로 고칠 수 있는지 : 그 프로젝트의 표준관리자 또는 DB관리자(시스템 권한 dbadmin, 모든 프로젝트) */
+    public boolean canEditStd(String userId, Object projectId) {
+        return isManager(userId, projectId) || projectDao.countDbAdmin(new BaseMap().set("userId", userId)) > 0;
     }
 }

@@ -153,10 +153,17 @@
         /* getFindingList : 결과 보기 (최대 2,000건) */
         SELECT
             F.SCAN_SN, F.FINDING_SN, F.RULE_ID, R.RULE_NM, R.CTGRY_NM, R.GUIDE, F.ACTION_SE
-            , F.FILE_PATH, F.LINE_NO, F.LINE_CN, F.FP_YN
+            , F.FILE_PATH, F.LINE_NO, F.LINE_CN, F.LINE_HASH, F.FP_YN
+            , Q.STTS_CD AS REQ_STTS_CD, Q.REQ_RSN, Q.RJCT_RSN, Q.REQ_ID
+            , COALESCE(QU.USER_NM, Q.REQ_ID) AS REQ_NM
         FROM
             T_SEC_FINDING F
+            JOIN T_SEC_SCAN S ON S.SCAN_SN = F.SCAN_SN
             LEFT JOIN T_SEC_RULE R ON R.RULE_ID = F.RULE_ID
+            LEFT JOIN T_SEC_FP_REQ Q
+                ON Q.PROJECT_ID = S.PROJECT_ID AND Q.RULE_ID = F.RULE_ID
+                AND Q.FILE_PATH = F.FILE_PATH AND Q.LINE_HASH = F.LINE_HASH
+            LEFT JOIN T_USER QU ON QU.USER_ID = Q.REQ_ID
         WHERE
             F.SCAN_SN = #{scanSn}::BIGINT
             <if test="actionSe != null and actionSe != ''">AND F.ACTION_SE = #{actionSe} AND F.FP_YN = 'N'</if>
@@ -170,7 +177,7 @@
 
     <select id="getFinding" resultType="BaseMap">
         /* getFinding */
-        SELECT F.SCAN_SN, F.FINDING_SN, F.RULE_ID, F.FILE_PATH, F.LINE_CN, F.LINE_HASH, F.FP_YN, S.PROJECT_ID
+        SELECT F.SCAN_SN, F.FINDING_SN, F.RULE_ID, F.FILE_PATH, F.LINE_NO, F.LINE_CN, F.LINE_HASH, F.FP_YN, S.PROJECT_ID
         FROM T_SEC_FINDING F JOIN T_SEC_SCAN S ON S.SCAN_SN = F.SCAN_SN
         WHERE F.SCAN_SN = #{scanSn}::BIGINT AND F.FINDING_SN = #{findingSn}::INTEGER
     </select>
@@ -239,6 +246,83 @@
         ORDER BY
             F.CRT_DT DESC
         LIMIT 1000
+    </select>
+
+    <!-- ═══════════════ 오탐 신청 (사용자 신청 → 관리자 승인 · 반려) ═══════════════ -->
+
+    <select id="getFpReq" resultType="BaseMap">
+        /* getFpReq */
+        SELECT PROJECT_ID, RULE_ID, FILE_PATH, LINE_HASH, LINE_CN, REQ_RSN, STTS_CD, REQ_ID
+        FROM T_SEC_FP_REQ
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND RULE_ID = #{ruleId}
+            AND FILE_PATH = #{filePath}
+            AND LINE_HASH = #{lineHash}
+    </select>
+
+    <!-- 새로 신청하거나, 반려된 줄을 다시 신청 -->
+    <insert id="upsertFpReq">
+        /* upsertFpReq */
+        INSERT INTO T_SEC_FP_REQ (PROJECT_ID, RULE_ID, FILE_PATH, LINE_HASH, SCAN_SN, LINE_NO, LINE_CN, REQ_RSN, STTS_CD, REQ_ID, REQ_DT)
+        VALUES (#{projectId}::INTEGER, #{ruleId}, #{filePath}, #{lineHash}, #{scanSn}::BIGINT, #{lineNo}::INTEGER, #{lineCn}, #{reqRsn}, 'WAIT', #{loginUserId}, NOW())
+        ON CONFLICT (PROJECT_ID, RULE_ID, FILE_PATH, LINE_HASH) DO UPDATE SET
+            SCAN_SN = EXCLUDED.SCAN_SN, LINE_NO = EXCLUDED.LINE_NO, LINE_CN = EXCLUDED.LINE_CN, REQ_RSN = EXCLUDED.REQ_RSN
+            , STTS_CD = 'WAIT', REQ_ID = EXCLUDED.REQ_ID, REQ_DT = NOW(), PRCS_ID = NULL, PRCS_DT = NULL, RJCT_RSN = NULL
+    </insert>
+
+    <delete id="deleteFpReq">
+        /* deleteFpReq : 신청 취소 (대기 중일 때만) */
+        DELETE FROM T_SEC_FP_REQ
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND RULE_ID = #{ruleId}
+            AND FILE_PATH = #{filePath}
+            AND LINE_HASH = #{lineHash}
+            AND STTS_CD = 'WAIT'
+    </delete>
+
+    <!-- 승인 · 반려 (대기 중인 신청만). 관리자가 결과 팝업에서 바로 오탐 처리해도 승인으로 닫는다 -->
+    <update id="processFpReq">
+        /* processFpReq */
+        UPDATE T_SEC_FP_REQ
+        SET STTS_CD = #{sttsCd}, PRCS_ID = #{loginUserId}, PRCS_DT = NOW(), RJCT_RSN = #{rjctRsn}
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND RULE_ID = #{ruleId}
+            AND FILE_PATH = #{filePath}
+            AND LINE_HASH = #{lineHash}
+            AND STTS_CD = 'WAIT'
+    </update>
+
+    <select id="getFpReqList" resultType="BaseMap">
+        /* getFpReqList : 오탐 관리 > 오탐 신청 */
+        SELECT
+            Q.RULE_ID, R.RULE_NM, R.CTGRY_NM, R.ACTION_SE, Q.FILE_PATH, Q.LINE_HASH, Q.LINE_NO, Q.LINE_CN
+            , Q.REQ_RSN, Q.STTS_CD, Q.RJCT_RSN, Q.SCAN_SN, S.SCAN_NM
+            , COALESCE(U.USER_NM, Q.REQ_ID) AS REQ_NM, TO_CHAR(Q.REQ_DT, 'YYYY-MM-DD HH24:MI') AS REQ_DT
+            , COALESCE(P.USER_NM, Q.PRCS_ID) AS PRCS_NM, TO_CHAR(Q.PRCS_DT, 'YYYY-MM-DD HH24:MI') AS PRCS_DT
+        FROM
+            T_SEC_FP_REQ Q
+            LEFT JOIN T_SEC_RULE R ON R.RULE_ID = Q.RULE_ID
+            LEFT JOIN T_SEC_SCAN S ON S.SCAN_SN = Q.SCAN_SN
+            LEFT JOIN T_USER U ON U.USER_ID = Q.REQ_ID
+            LEFT JOIN T_USER P ON P.USER_ID = Q.PRCS_ID
+        WHERE
+            Q.PROJECT_ID = #{projectId}::INTEGER
+            <if test="sttsCd != null and sttsCd != ''">AND Q.STTS_CD = #{sttsCd}</if>
+            <if test="keyword != null and keyword != ''">AND (Q.FILE_PATH ILIKE '%' || #{keyword} || '%' OR Q.LINE_CN ILIKE '%' || #{keyword} || '%')</if>
+        ORDER BY
+            CASE Q.STTS_CD WHEN 'WAIT' THEN 0 ELSE 1 END, Q.REQ_DT DESC
+        LIMIT 1000
+    </select>
+
+    <!-- 오탐 신청 알림 대상 : 이 프로젝트 구성원 중 오탐 관리 수정(U) 권한이 있는 사용자 -->
+    <select id="getFpManagerIdList" resultType="string">
+        /* getFpManagerIdList */
+        SELECT DISTINCT PU.USER_ID
+        FROM T_PROJECT_USER PU
+            JOIN T_USER U ON U.USER_ID = PU.USER_ID
+            JOIN T_MENU_AUTH A ON A.AUTH_ID = U.AUTH_ID AND A.U_YN = 'Y'
+            JOIN T_MENU M ON M.MENU_ID = A.MENU_ID AND M.MENU_URL = '/secure/FpManage' AND M.USE_YN = 'Y' AND M.DEL_YN = 'N'
+        WHERE PU.PROJECT_ID = #{projectId}::INTEGER
     </select>
 
 </mapper>

@@ -64,6 +64,7 @@ public class StdRequestService {
     private final RecommendClient recommendClient;
     private final NtfService ntfService;
     private final StdJsHistWriter histWriter;
+    private final StdManageService stdManageService;     // 용어의 구성 단어 확인 (checkTerm)
 
     /* ═══════════════ 신청 초안 ═══════════════ */
 
@@ -630,12 +631,27 @@ public class StdRequestService {
             throw new IllegalStateException(String.format(
                     "도메인명 %s 이(가) 그사이 이미 등록되었습니다. 이 항목을 반려하거나 신청을 반려한 뒤 다시 신청해 주세요.", koNm));
         }
-        // 용어의 도메인 : 같은 신청의 신규 도메인은 앞에서 먼저 등록된다. 그사이 지워졌으면 도메인 없는 용어가 생기므로 멈춘다
+        // 용어의 도메인 : 같은 신청의 신규 도메인은 앞에서 먼저 등록된다. 반려됐거나 그사이 지워졌으면 도메인 없는 용어가 생기므로 멈춘다
         if ("TERM".equals(itemSe) && stdDao.getDomainByAbbr(new BaseMap().set("abbr", item.get("dmnAbbr")).set("projectId", projectId)) == null) {
             throw new IllegalStateException(String.format(
-                    "용어 %s 의 도메인 %s 을(를) 찾을 수 없습니다. 그사이 삭제되었을 수 있습니다. 이 항목을 반려하거나 신청을 반려해 주세요.",
+                    "용어 %s 의 도메인 %s 을(를) 찾을 수 없습니다. 도메인을 반려했거나 그사이 삭제되었을 수 있습니다. 용어도 반려하거나 신청을 반려해 주세요.",
                     koNm, str(item.get("dmnAbbr"))));
         }
+        // 용어의 구성 단어 : 같은 신청의 신규 단어도 앞에서 먼저 등록된다. 반려됐거나 그사이 지워졌으면 멈춘다
+        if ("TERM".equals(itemSe)) {
+            List<String> missing = missingWords(abbr, projectId);
+            if (!missing.isEmpty()) {
+                throw new IllegalStateException(String.format(
+                        "용어 %s(%s) 의 구성 단어 %s 이(가) 표준단어에 없습니다. 단어를 반려했다면 용어도 함께 반려하거나 신청을 반려해 주세요.",
+                        koNm, abbr, String.join(", ", missing)));
+            }
+        }
+    }
+
+    /** 용어 약어(_ 로 이은 단어 약어) 중 이 프로젝트 표준단어에 없는 것 */
+    private List<String> missingWords(String termAbbr, Object projectId) {
+        List<?> missing = (List<?>) stdManageService.checkTerm(termAbbr, null, Integer.valueOf(str(projectId))).get("missing");
+        return missing.stream().map(String::valueOf).toList();
     }
 
     /** 승인된 항목을 신청 프로젝트의 표준사전에 등록하고 표준 ID 를 돌려준다. */
@@ -680,6 +696,7 @@ public class StdRequestService {
                         .set("termNm", koNm)
                         .set("engAbbrNm", abbr)
                         .set("dmnAbbr", item.get("dmnAbbr"))
+                        .set("cmpsWordNm", stdManageService.checkTerm(abbr, null, Integer.valueOf(str(projectId))).get("cmpsWordNm"))
                         .set("termDc", item.get("itemDc"))
                         .set("projectId", projectId)
                         .set("loginUserId", userId));
@@ -932,6 +949,10 @@ public class StdRequestService {
                 .filter(i -> "DOMAIN".equals(i.get("itemSe")))
                 .map(i -> str(i.get("engAbbrNm")).toUpperCase())
                 .toList();
+        List<String> newWordAbbrs = items.stream()
+                .filter(i -> "WORD".equals(i.get("itemSe")))
+                .map(i -> str(i.get("engAbbrNm")).toUpperCase())
+                .toList();
         BaseMap codeTerm = items.stream().filter(i -> "TERM".equals(i.get("itemSe"))).findFirst().orElse(null);
         String codeTermId = null;
         if (codeTerm != null && "N".equals(codeTerm.get("newYn"))) {
@@ -994,6 +1015,14 @@ public class StdRequestService {
                 } else if (!newDomainAbbrs.contains(dmnAbbr.toUpperCase())
                         && stdDao.getDomainByAbbr(new BaseMap().set("abbr", dmnAbbr).set("projectId", projectId)) == null) {
                     messages.add("도메인 " + dmnAbbr + " 미등록");
+                }
+                // 구성 단어 : 용어 약어를 _ 로 나눈 단어가 표준단어에 있거나 이 신청에서 함께 신청한 단어여야 한다
+                if (isNew && ABBR_RULE.matcher(abbr).matches()) {
+                    List<String> missing = missingWords(abbr, projectId).stream()
+                            .filter(part -> !newWordAbbrs.contains(part)).toList();
+                    if (!missing.isEmpty()) {
+                        messages.add("단어 " + String.join(", ", missing) + " 미등록 (단어도 함께 신청)");
+                    }
                 }
             }
             if ("DOMAIN".equals(itemSe) && isNew) {

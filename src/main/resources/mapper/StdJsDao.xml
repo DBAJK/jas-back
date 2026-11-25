@@ -103,7 +103,10 @@
         FROM
             T_STD_WORD W
         WHERE
-            W.WORD_ID = #{stdId}
+            <choose>
+                <when test="stdIds != null">W.WORD_ID IN <foreach collection="stdIds" item="id" open="(" separator="," close=")">#{id}</foreach></when>
+                <otherwise>W.WORD_ID = #{stdId}</otherwise>
+            </choose>
             AND W.SRC_SE = 'JAS'
             AND W.PROJECT_ID IS NOT NULL
     </insert>
@@ -130,7 +133,10 @@
         FROM
             T_STD_TERM T
         WHERE
-            T.TERM_ID = #{stdId}
+            <choose>
+                <when test="stdIds != null">T.TERM_ID IN <foreach collection="stdIds" item="id" open="(" separator="," close=")">#{id}</foreach></when>
+                <otherwise>T.TERM_ID = #{stdId}</otherwise>
+            </choose>
             AND T.SRC_SE = 'JAS'
             AND T.PROJECT_ID IS NOT NULL
     </insert>
@@ -157,7 +163,10 @@
         FROM
             T_STD_DOMAIN D
         WHERE
-            D.DMN_ID = #{stdId}
+            <choose>
+                <when test="stdIds != null">D.DMN_ID IN <foreach collection="stdIds" item="id" open="(" separator="," close=")">#{id}</foreach></when>
+                <otherwise>D.DMN_ID = #{stdId}</otherwise>
+            </choose>
             AND D.SRC_SE = 'JAS'
             AND D.PROJECT_ID IS NOT NULL
     </insert>

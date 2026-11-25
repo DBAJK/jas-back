@@ -50,6 +50,7 @@
         /* getWordList : 표준단어 목록 (자체 표준 + 공통 표준) */
         SELECT
             X.*
+            , COUNT(*) OVER () AS TOTAL_CNT
             , <include refid="srcSeName"><property name="alias" value="X"/></include>
         FROM (
             <if test="srcSe == null or srcSe == '' or srcSe == 'JAS'">
@@ -74,6 +75,7 @@
                 , TO_CHAR(W.RPLC_DT, 'YYYY-MM-DD') AS RPLC_DT
                 , COALESCE(U.USER_NM, W.CREATR_ID)::VARCHAR AS CREATR_NM
                 , TO_CHAR(W.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+                , TO_CHAR(COALESCE(W.MDFCN_DT, W.CRT_DT), 'YYYY-MM-DD') AS MDFCN_DT
             FROM
                 T_STD_WORD W
                 LEFT JOIN T_STD_DOMAIN D ON D.SRC_SE = 'JAS' AND D.PROJECT_ID = W.PROJECT_ID AND D.USE_YN = 'Y' AND D.DMN_ABBR = W.ENG_ABBR_NM
@@ -107,6 +109,7 @@
                 , NULL::TEXT AS RPLC_DT
                 , COALESCE(U.USER_NM, C.CREATR_ID)::VARCHAR AS CREATR_NM
                 , TO_CHAR(C.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+                , TO_CHAR(COALESCE(C.MDFCN_DT, C.CRT_DT), 'YYYY-MM-DD') AS MDFCN_DT
             FROM
                 T_STD_WORD C
                 LEFT JOIN T_USER U ON U.USER_ID = C.CREATR_ID
@@ -116,6 +119,13 @@
         ) X
         WHERE
             1 = 1
+            <!-- 수정일자 : 마지막으로 바뀐 날 (고친 적 없으면 등록일). 'YYYY-MM-DD' 문자열이라 그대로 비교한다 -->
+            <if test="fromDt != null and fromDt != ''">
+                AND X.MDFCN_DT &gt;= #{fromDt}
+            </if>
+            <if test="toDt != null and toDt != ''">
+                AND X.MDFCN_DT &lt;= #{toDt}
+            </if>
             <if test="sttsCd != null and sttsCd != ''">
                 AND X.STTS_CD = #{sttsCd}
             </if>
@@ -128,7 +138,7 @@
             </if>
         ORDER BY
             X.WORD_NM, X.SRC_SE
-        LIMIT 1000
+        <if test="srcSe != 'JAS'">LIMIT 1000</if>     <!-- 자체 표준은 전체, 공통 표준은 1,000건까지 (TOTAL_CNT 로 전체 건수) -->
     </select>
 
     <select id="getSynonymList" resultType="BaseMap">
@@ -166,6 +176,7 @@
         /* getTermList : 표준용어 목록 (자체 표준 + 공통 표준, 구성 단어 · 도메인 매핑) */
         SELECT
             X.*
+            , COUNT(*) OVER () AS TOTAL_CNT
             , <include refid="srcSeName"><property name="alias" value="X"/></include>
         FROM (
             <if test="srcSe == null or srcSe == '' or srcSe == 'JAS'">
@@ -189,6 +200,7 @@
                 , COALESCE(T.STTS_CD, 'USE')::VARCHAR AS STTS_CD
                 , COALESCE(U.USER_NM, T.CREATR_ID)::VARCHAR AS CREATR_NM
                 , TO_CHAR(T.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+                , TO_CHAR(COALESCE(T.MDFCN_DT, T.CRT_DT), 'YYYY-MM-DD') AS MDFCN_DT
             FROM
                 T_STD_TERM T
                 LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = T.DMN_ID
@@ -220,6 +232,7 @@
                 , COALESCE(C.STTS_CD, 'USE')::VARCHAR AS STTS_CD
                 , COALESCE(U.USER_NM, C.CREATR_ID)::VARCHAR AS CREATR_NM
                 , TO_CHAR(C.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+                , TO_CHAR(COALESCE(C.MDFCN_DT, C.CRT_DT), 'YYYY-MM-DD') AS MDFCN_DT
             FROM
                 T_STD_TERM C
                 LEFT JOIN T_STD_DOMAIN D ON D.DMN_ID = C.DMN_ID
@@ -230,6 +243,13 @@
         ) X
         WHERE
             1 = 1
+            <!-- 수정일자 : 마지막으로 바뀐 날 (고친 적 없으면 등록일). 'YYYY-MM-DD' 문자열이라 그대로 비교한다 -->
+            <if test="fromDt != null and fromDt != ''">
+                AND X.MDFCN_DT &gt;= #{fromDt}
+            </if>
+            <if test="toDt != null and toDt != ''">
+                AND X.MDFCN_DT &lt;= #{toDt}
+            </if>
             <if test="dmnId != null and dmnId != ''">
                 AND X.DMN_ID = #{dmnId}
             </if>
@@ -241,13 +261,14 @@
             </if>
         ORDER BY
             X.TERM_NM, X.SRC_SE
-        LIMIT 1000
+        <if test="srcSe != 'JAS'">LIMIT 1000</if>     <!-- 자체 표준은 전체, 공통 표준은 1,000건까지 (TOTAL_CNT 로 전체 건수) -->
     </select>
 
     <select id="getDomainList" resultType="BaseMap">
         /* getDomainList : 도메인 목록 (자체 표준 + 공통 표준, 사용 용어 수 포함) */
         SELECT
             X.*
+            , COUNT(*) OVER () AS TOTAL_CNT
             , <include refid="srcSeName"><property name="alias" value="X"/></include>
         FROM (
             <if test="srcSe == null or srcSe == '' or srcSe == 'JAS'">
@@ -266,6 +287,7 @@
                 , COALESCE(C.TERM_CNT, 0) AS TERM_CNT
                 , COALESCE(U.USER_NM, D.CREATR_ID)::VARCHAR AS CREATR_NM
                 , TO_CHAR(D.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+                , TO_CHAR(COALESCE(D.MDFCN_DT, D.CRT_DT), 'YYYY-MM-DD') AS MDFCN_DT
             FROM
                 T_STD_DOMAIN D
                 LEFT JOIN (
@@ -294,6 +316,7 @@
                 , COALESCE(C.TERM_CNT, 0) AS TERM_CNT
                 , COALESCE(U.USER_NM, D.CREATR_ID)::VARCHAR AS CREATR_NM
                 , TO_CHAR(D.CRT_DT, 'YYYY-MM-DD') AS CRT_DT
+                , TO_CHAR(COALESCE(D.MDFCN_DT, D.CRT_DT), 'YYYY-MM-DD') AS MDFCN_DT
             FROM
                 T_STD_DOMAIN D
                 LEFT JOIN (
@@ -306,6 +329,13 @@
         ) X
         WHERE
             1 = 1
+            <!-- 수정일자 : 마지막으로 바뀐 날 (고친 적 없으면 등록일). 'YYYY-MM-DD' 문자열이라 그대로 비교한다 -->
+            <if test="fromDt != null and fromDt != ''">
+                AND X.MDFCN_DT &gt;= #{fromDt}
+            </if>
+            <if test="toDt != null and toDt != ''">
+                AND X.MDFCN_DT &lt;= #{toDt}
+            </if>
             <if test="keyword != null and keyword != ''">
                 AND (
                     X.DMN_NM LIKE '%' || #{keyword} || '%'
@@ -314,7 +344,7 @@
             </if>
         ORDER BY
             X.SRC_SE, X.DMN_NM
-        LIMIT 1000
+        <if test="srcSe != 'JAS'">LIMIT 1000</if>     <!-- 자체 표준은 전체, 공통 표준은 1,000건까지 (TOTAL_CNT 로 전체 건수) -->
     </select>
 
 </mapper>

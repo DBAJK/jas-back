@@ -50,12 +50,13 @@ public class StdManageService {
     /* ═══════════════ 권한 ═══════════════ */
 
     public BaseMap getMyAuth(String userId, Integer projectId) {
-        return new BaseMap().set("isManager", accessChecker.isManager(userId, projectId));
+        // isManager : 표준사전을 바로 고칠 수 있는지 (표준관리자 · DB관리자). 승인 권한과는 다르다
+        return new BaseMap().set("isManager", accessChecker.canEditStd(userId, projectId));
     }
 
     private void requireManager(String userId, Integer projectId) {
-        if (!accessChecker.isManager(userId, projectId)) {
-            throw new IllegalStateException("이 프로젝트의 표준관리자만 표준사전을 바로 고칠 수 있습니다. 채팅 표준봇에서 신청해 주세요.");
+        if (!accessChecker.canEditStd(userId, projectId)) {
+            throw new IllegalStateException("이 프로젝트의 표준관리자와 DB관리자만 표준사전을 바로 고칠 수 있습니다. 채팅 표준봇에서 신청해 주세요.");
         }
     }
 
@@ -66,10 +67,15 @@ public class StdManageService {
         requireManager(userId, projectId);
         BaseMap word = normalizeWord(body).set("projectId", projectId).set("loginUserId", userId);
         boolean isNew = word.get("wordId") == null;
-        if (!isNew && stdManageDao.getWord(word) == null) {
+        BaseMap before = isNew ? null : stdManageDao.getWord(word);
+        if (!isNew && before == null) {
             throw new IllegalArgumentException("수정할 단어를 찾을 수 없습니다. 자체 표준 단어만 고칠 수 있습니다.");
         }
         throwIfInvalid(validateWord(word));
+        // 용어가 쓰는 단어의 약어를 바꾸면 그 용어의 구성 단어가 끊긴다
+        if (!isNew && !str(before.get("engAbbrNm")).equalsIgnoreCase(str(word.get("engAbbrNm")))) {
+            requireNotUsedByTerm(str(before.get("engAbbrNm")), projectId, "영문약어를 바꿀");
+        }
 
         if (isNew) {
             word.set("wordId", stdDao.getNextWordId(new BaseMap()));
@@ -86,12 +92,25 @@ public class StdManageService {
     public BaseMap deleteWord(String wordId, String userId, Integer projectId) {
         requireManager(userId, projectId);
         BaseMap param = new BaseMap().set("wordId", wordId).set("projectId", projectId);
-        if (stdManageDao.getWord(param) == null) {
+        BaseMap word = stdManageDao.getWord(param);
+        if (word == null) {
             throw new IllegalArgumentException("삭제할 단어를 찾을 수 없습니다. 자체 표준 단어만 지울 수 있습니다.");
         }
+        requireNotUsedByTerm(str(word.get("engAbbrNm")), projectId, "삭제할");
         stdManageDao.deleteSimilarRejectByStd(new BaseMap().set("projectId", projectId).set("stdSe", "WORD").set("stdId", wordId));
         histWriter.record("WORD", wordId, "DELETE", StdJsHistWriter.reason("표준단어 관리 화면 삭제", userId));   // 지우기 전에 뜬다
         return new BaseMap().set("res", stdManageDao.deleteWord(param));
+    }
+
+    /** 단어를 구성 단어로 쓰는 용어가 있으면 막는다 (도메인 삭제와 같은 규칙) */
+    private void requireNotUsedByTerm(String wordAbbr, Integer projectId, String action) {
+        List<BaseMap> terms = stdManageDao.getWordTermList(new BaseMap().set("abbr", wordAbbr).set("projectId", projectId));
+        if (!terms.isEmpty()) {
+            String sample = terms.stream().limit(3).map((t) -> str(t.get("termNm")) + "(" + str(t.get("engAbbrNm")) + ")")
+                    .collect(java.util.stream.Collectors.joining(", "));
+            throw new IllegalStateException(String.format("단어 '%s' 를 쓰는 용어가 %d건 있어 %s 수 없습니다. (%s%s) 용어를 먼저 고치거나 지워 주세요.",
+                    wordAbbr, terms.size(), action, sample, terms.size() > 3 ? " 외" : ""));
+        }
     }
 
     private BaseMap normalizeWord(Map<?, ?> body) {
@@ -422,6 +441,7 @@ public class StdManageService {
 
         List<String> errors = new ArrayList<>();
         List<BaseMap> items = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();      // 이미 같은 명칭 · 약어로 등록된 행 : 오류로 보지 않고 건너뛴다
         Set<String> abbrSeen = new HashSet<>();
         Set<String> nmSeen = new HashSet<>();
 
@@ -432,10 +452,21 @@ public class StdManageService {
 
             BaseMap item = isWord ? wordFromRow(row) : termFromRow(row);
             item.set("projectId", projectId).set("loginUserId", userId);
-            List<String> rowErrors = isWord ? validateWord(item) : validateTerm(item);
-
             String abbr = str(item.get("engAbbrNm"));
             String nm = str(item.get(isWord ? "wordNm" : "termNm"));
+
+            // 같은 명칭 · 같은 약어가 이미 있으면 건너뛴다 (다시 올린 파일 · 일부만 새로운 파일). 명칭이나 약어만 겹치면 오류
+            if (!nm.isEmpty() && !abbr.isEmpty()) {
+                BaseMap dup = isWord ? stdManageDao.getWordDuplicate(item) : stdManageDao.getTermDuplicate(item);
+                if (dup != null && nm.equals(str(dup.get(isWord ? "wordNm" : "termNm"))) && abbr.equalsIgnoreCase(str(dup.get("engAbbrNm")))) {
+                    skipped.add(nm + "(" + abbr + ")");
+                    abbrSeen.add(abbr);
+                    nmSeen.add(nm);
+                    continue;
+                }
+            }
+            List<String> rowErrors = isWord ? validateWord(item) : validateTerm(item);
+
             if (!abbr.isEmpty() && !abbrSeen.add(abbr)) rowErrors.add("영문약어 '" + abbr + "' 가 파일 안에서 중복됩니다.");
             if (!nm.isEmpty() && !nmSeen.add(nm)) rowErrors.add("'" + nm + "' 가 파일 안에서 중복됩니다.");
 
@@ -443,13 +474,14 @@ public class StdManageService {
             items.add(item);
         }
 
-        if (items.isEmpty()) {
+        if (items.isEmpty() && skipped.isEmpty()) {
             throw new IllegalArgumentException("등록할 행이 없습니다.");
         }
         if (!errors.isEmpty()) {
             return new BaseMap()
                     .set("ok", false)
-                    .set("total", items.size())
+                    .set("total", items.size() + skipped.size())
+                    .set("skipCnt", skipped.size())
                     .set("errorCnt", errors.size())
                     .set("errors", errors.subList(0, Math.min(MAX_UPLOAD_ERRORS, errors.size())));
         }
@@ -464,7 +496,7 @@ public class StdManageService {
                 histWriter.record("TERM", item.get("termId"), "NEW", reason);
             }
         }
-        return new BaseMap().set("ok", true).set("count", items.size());
+        return new BaseMap().set("ok", true).set("count", items.size()).set("skipCnt", skipped.size());
     }
 
     private BaseMap wordFromRow(List<String> row) {

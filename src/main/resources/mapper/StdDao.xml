@@ -474,6 +474,7 @@
             , TERM_NM
             , ENG_ABBR_NM
             , DMN_ID
+            , CMPS_WORD_NM
             , TERM_DC
             , PROJECT_ID
             , CREATR_ID
@@ -482,6 +483,7 @@
             , #{termNm}
             , #{engAbbrNm}
             , (SELECT DMN_ID FROM T_STD_DOMAIN WHERE SRC_SE = 'JAS' AND PROJECT_ID = #{projectId}::INTEGER AND UPPER(DMN_ABBR) = UPPER(#{dmnAbbr}) LIMIT 1)
+            , #{cmpsWordNm}
             , #{termDc}
             , #{projectId}::INTEGER
             , #{loginUserId}

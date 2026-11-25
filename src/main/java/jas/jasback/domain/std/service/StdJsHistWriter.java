@@ -5,6 +5,7 @@ import jas.jasback.domain.std.dao.StdJsDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -57,6 +58,28 @@ public class StdJsHistWriter {
             case "WORD" -> stdJsDao.insertWord(param);
             case "TERM" -> stdJsDao.insertTerm(param);
             default -> stdJsDao.insertDomain(param);
+        }
+    }
+
+    /** 새로 만든 표준 여러 건의 첫 차수를 한 번에 (표준사전 가져오기 : 직전 차수 · 같은 내용 확인이 필요 없다) */
+    public void recordNew(String stdSe, List<String> stdIds, BaseMap ctx) {
+        if (stdIds.isEmpty()) {
+            return;
+        }
+        BaseMap param = new BaseMap()
+                .set("stdIds", stdIds)
+                .set("chgSe", "NEW")
+                .set("chgRsn", ctx.get("chgRsn"))
+                .set("importSn", ctx.get("importSn"))
+                .set("aprvrId", ctx.get("aprvrId"))
+                .set("loginUserId", ctx.get("loginUserId"));
+        int cnt = switch (stdSe) {
+            case "WORD" -> stdJsDao.insertWord(param);
+            case "TERM" -> stdJsDao.insertTerm(param);
+            default -> stdJsDao.insertDomain(param);
+        };
+        if (cnt != stdIds.size()) {
+            throw new IllegalStateException("이력을 남기지 못한 표준이 있습니다. (" + stdSe + " " + cnt + "/" + stdIds.size() + ")");
         }
     }
 

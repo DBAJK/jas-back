@@ -1,6 +1,7 @@
 package jas.jasback.domain.secure.service;
 
 import jas.jasback.com.BaseMap;
+import jas.jasback.domain.ntf.service.NtfService;
 import jas.jasback.domain.secure.dao.SecureDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,7 @@ public class SecureService {
 
     private final SecureDao secureDao;
     private final SecureScanWorker secureScanWorker;
+    private final NtfService ntfService;
 
     /* ═══════════════ 점검 ═══════════════ */
 
@@ -128,6 +130,10 @@ public class SecureService {
             secureDao.insertFp(new BaseMap().set("lineCn", lineCn).set("fpRsn", fpRsn.isEmpty() ? null : fpRsn).set("loginUserId", userId)
                     .set("projectId", key.get("projectId")).set("ruleId", key.get("ruleId"))
                     .set("filePath", key.get("filePath")).set("lineHash", key.get("lineHash")));
+            // 대기 중인 오탐 신청이 있으면 승인으로 닫는다 (관리자가 결과 팝업에서 바로 처리한 경우)
+            secureDao.processFpReq(new BaseMap().set("sttsCd", "APPROVED").set("loginUserId", userId)
+                    .set("projectId", key.get("projectId")).set("ruleId", key.get("ruleId"))
+                    .set("filePath", key.get("filePath")).set("lineHash", key.get("lineHash")));
         } else {
             secureDao.deleteFp(key);
         }
@@ -139,6 +145,95 @@ public class SecureService {
             secureDao.updateScanCount(new BaseMap().set("scanSn", scanSn));
         }
         return new BaseMap().set("fpYn", fpYn).set("scanCnt", scanSnList.size());
+    }
+
+    /* ═══════════════ 오탐 신청 ═══════════════
+       사용자는 탐지를 오탐으로 신청하고(사유 필수), 오탐 관리 수정 권한이 있는 관리자가 승인 · 반려한다.
+       승인하면 오탐 처리와 같다 (다음 점검부터 같은 줄 자동 오탐) */
+
+    @Transactional
+    public BaseMap requestFp(Map<String, ?> body, String userId, Integer projectId) {
+        BaseMap finding = secureDao.getFinding(new BaseMap().set("scanSn", body.get("scanSn")).set("findingSn", body.get("findingSn")));
+        if (finding == null || !Objects.equals(str(finding.get("projectId")), String.valueOf(projectId))) {
+            throw new IllegalArgumentException("탐지를 찾을 수 없습니다. 다시 조회해 주세요.");
+        }
+        if ("Y".equals(str(finding.get("fpYn")))) {
+            throw new IllegalArgumentException("이미 오탐으로 처리된 탐지입니다.");
+        }
+        String reqRsn = str(body.get("reqRsn")).trim();
+        if (reqRsn.isEmpty()) throw new IllegalArgumentException("오탐이라고 보는 이유를 입력해 주세요.");
+        if (reqRsn.length() > 500) throw new IllegalArgumentException("신청 사유는 500자까지 입력할 수 있습니다.");
+
+        BaseMap key = fpKey(projectId, finding.get("ruleId"), finding.get("filePath"), finding.get("lineHash"));
+        BaseMap req = secureDao.getFpReq(key);
+        if (req != null && "WAIT".equals(str(req.get("sttsCd")))) {
+            throw new IllegalArgumentException("이미 오탐 신청이 접수된 줄입니다. 관리자 처리를 기다려 주세요.");
+        }
+        secureDao.upsertFpReq(fpKey(projectId, finding.get("ruleId"), finding.get("filePath"), finding.get("lineHash"))
+                .set("scanSn", finding.get("scanSn")).set("lineNo", finding.get("lineNo"))
+                .set("lineCn", finding.get("lineCn")).set("reqRsn", reqRsn).set("loginUserId", userId));
+
+        List<String> managers = secureDao.getFpManagerIdList(new BaseMap().set("projectId", projectId));
+        ntfService.notify(managers, List.of(userId), projectId, "APRV_REQ", "오탐 신청 " + finding.get("ruleId"),
+                fileName(str(finding.get("filePath"))) + " : " + reqRsn, "/secure/FpManage", null);
+        return new BaseMap().set("sttsCd", "WAIT");
+    }
+
+    /** 신청 취소 : 신청한 본인, 대기 중일 때만 */
+    @Transactional
+    public BaseMap cancelFpReq(Map<String, ?> body, String userId, Integer projectId) {
+        BaseMap key = fpKey(projectId, body.get("ruleId"), body.get("filePath"), body.get("lineHash"));
+        BaseMap req = secureDao.getFpReq(key);
+        if (req == null || !"WAIT".equals(str(req.get("sttsCd")))) {
+            throw new IllegalArgumentException("취소할 수 있는 신청이 없습니다. 이미 처리됐을 수 있습니다.");
+        }
+        if (!userId.equals(str(req.get("reqId")))) {
+            throw new IllegalStateException("본인이 신청한 건만 취소할 수 있습니다.");
+        }
+        return new BaseMap().set("res", secureDao.deleteFpReq(key));
+    }
+
+    /** 승인 · 반려 (관리자) */
+    @Transactional
+    public BaseMap processFpReq(Map<String, ?> body, String userId, Integer projectId) {
+        BaseMap key = fpKey(projectId, body.get("ruleId"), body.get("filePath"), body.get("lineHash"));
+        BaseMap req = secureDao.getFpReq(key);
+        if (req == null || !"WAIT".equals(str(req.get("sttsCd")))) {
+            throw new IllegalArgumentException("대기 중인 신청이 아닙니다. 다시 조회해 주세요.");
+        }
+        boolean approve = "Y".equals(str(body.get("aprvYn")));
+        String rjctRsn = str(body.get("rjctRsn")).trim();
+        if (!approve && rjctRsn.isEmpty()) throw new IllegalArgumentException("반려 사유를 입력해 주세요.");
+        if (rjctRsn.length() > 500) throw new IllegalArgumentException("반려 사유는 500자까지 입력할 수 있습니다.");
+
+        if (approve) {
+            applyFp(key, "Y", req.get("lineCn"), str(req.get("reqRsn")), userId);   // 오탐 등록 + 신청 승인
+        } else {
+            secureDao.processFpReq(fpKey(projectId, key.get("ruleId"), key.get("filePath"), key.get("lineHash"))
+                    .set("sttsCd", "REJECTED").set("rjctRsn", rjctRsn).set("loginUserId", userId));
+        }
+
+        String file = fileName(str(req.get("filePath")));
+        ntfService.notify(List.of(str(req.get("reqId"))), List.of(userId), projectId, approve ? "APPROVED" : "REJECTED",
+                (approve ? "오탐 승인 " : "오탐 신청 반려 ") + req.get("ruleId"),
+                approve ? file + " : 다음 점검부터 이 줄은 오탐으로 처리됩니다." : file + " : " + rjctRsn,
+                "/secure/SecureCoding", null);
+        return new BaseMap().set("sttsCd", approve ? "APPROVED" : "REJECTED");
+    }
+
+    public List<BaseMap> getFpReqList(String sttsCd, String keyword, Integer projectId) {
+        return secureDao.getFpReqList(new BaseMap().set("projectId", projectId).set("sttsCd", str(sttsCd)).set("keyword", str(keyword)));
+    }
+
+    private static BaseMap fpKey(Integer projectId, Object ruleId, Object filePath, Object lineHash) {
+        if (str(ruleId).isEmpty() || str(filePath).isEmpty() || str(lineHash).isEmpty()) {
+            throw new IllegalArgumentException("오탐 신청 대상을 찾을 수 없습니다. 다시 조회해 주세요.");
+        }
+        return new BaseMap().set("projectId", projectId).set("ruleId", str(ruleId)).set("filePath", str(filePath)).set("lineHash", str(lineHash));
+    }
+
+    private static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
     }
 
     public List<BaseMap> getFpList(String keyword, Integer projectId) {
