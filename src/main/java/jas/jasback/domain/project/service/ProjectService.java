@@ -1,19 +1,26 @@
 package jas.jasback.domain.project.service;
 
 import jas.jasback.com.BaseMap;
+import jas.jasback.com.utilMenuAuth;
+import jas.jasback.domain.chat.service.ChatService;
 import jas.jasback.domain.project.dao.ProjectDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 
 import static jas.jasback.com.utilQuery.updateQuery;
 
 @Service
 @RequiredArgsConstructor
 public class ProjectService {
+    private static final List<String> PRJ_AUTH = List.of("MNGR", "USER");
+    private static final String PROJECT_DETAIL = "/project/ProjectDetail";
     private final ProjectDao projectDao;
+    private final utilMenuAuth menuAuth;
+    private final ChatService chatService;
 
     public List<BaseMap> selectProjectList(BaseMap body) {
         return projectDao.selectProjectList(body);
@@ -28,7 +35,11 @@ public class ProjectService {
     public BaseMap insertProject(BaseMap body) {
         BaseMap project = normalize(body);
         validate(project);
-        return new BaseMap().set("res", projectDao.insertProject(updateQuery(project)));
+        BaseMap query = updateQuery(project);
+        int res = projectDao.insertProject(query);
+        // 채팅은 프로젝트마다 다르다 : 협의 · 승인 채널을 함께 만든다 (표준봇 DM 은 사용자가 처음 들어올 때)
+        chatService.createProjectChannels(query.get("projectId"), query.getString("loginUserId"));
+        return new BaseMap().set("res", res).set("projectId", query.get("projectId"));
     }
 
     @Transactional
@@ -47,7 +58,9 @@ public class ProjectService {
         if (project.get("projectId") == null) {
             throw new IllegalArgumentException("프로젝트가 존재하지 않습니다.");
         }
-        return new BaseMap().set("res", projectDao.deleteProject(updateQuery(project)));
+        int res = projectDao.deleteProject(updateQuery(project));
+        chatService.closeProjectChannels(project.get("projectId"));
+        return new BaseMap().set("res", res);
     }
 
     // 로그인 응답 / 세션 갱신용 : { projectList : [{ projectId, projectNm, statusCd }] } (내가 속한 프로젝트)
@@ -59,7 +72,8 @@ public class ProjectService {
         return projectDao.selectProjectUserList(body);
     }
 
-    // 접근 가능 사용자 저장 : 삭제 → 등록 (이미 등록된 사용자는 건너뜀)
+    // 접근 가능 사용자 저장 : 삭제 → 등록 (이미 등록된 사용자는 건너뜀) → 프로젝트 권한 수정
+    // 프로젝트 권한 : MNGR 표준관리자 (승인 · 반려, 표준사전 바로 수정) / USER 사용자
     @Transactional
     public BaseMap saveProjectUser(BaseMap body) {
         if (text(body, "projectId") == null) {
@@ -67,15 +81,40 @@ public class ProjectService {
         }
 
         BaseMap query = updateQuery(body);
+        // 표준관리자 지정은 승인 권한을 주는 일이라 서버에서도 메뉴 권한을 본다 (추가 C · 권한 변경 U · 삭제 D)
+        String loginUserId = query.getString("loginUserId");
+        if (hasRows(body, "addRows")) menuAuth.require(loginUserId, "C", PROJECT_DETAIL);
+        if (hasRows(body, "updRows")) menuAuth.require(loginUserId, "U", PROJECT_DETAIL);
+        if (hasRows(body, "delRows")) menuAuth.require(loginUserId, "D", PROJECT_DETAIL);
+        query.set("addRows", userRows(body.get("addRows")));
+        List<BaseMap> updRows = userRows(body.get("updRows"));
         int deleteResult = 0;
         int insertResult = 0;
+        int updateResult = 0;
 
         if (hasRows(body, "delRows")) deleteResult = projectDao.deleteProjectUser(query);
         if (hasRows(body, "addRows")) insertResult = projectDao.insertProjectUser(query);
+        for (BaseMap row : updRows) {
+            updateResult += projectDao.updateProjectUserAuth(row.set("projectId", query.get("projectId")));
+        }
 
         return new BaseMap()
                 .set("insertResult", insertResult)
+                .set("updateResult", updateResult)
                 .set("deleteResult", deleteResult);
+    }
+
+    private List<BaseMap> userRows(Object rows) {
+        if (!(rows instanceof List<?> list)) return List.of();
+        return list.stream().map((row) -> {
+            Map<?, ?> map = (Map<?, ?>) row;
+            String auth = map.get("prjAuthCd") == null || map.get("prjAuthCd").toString().isBlank()
+                    ? "USER" : map.get("prjAuthCd").toString();
+            if (!PRJ_AUTH.contains(auth)) {
+                throw new IllegalArgumentException("프로젝트 권한 값이 올바르지 않습니다.");
+            }
+            return new BaseMap().set("userId", map.get("userId")).set("prjAuthCd", auth);
+        }).toList();
     }
 
     private boolean hasRows(BaseMap body, String key) {

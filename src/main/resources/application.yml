@@ -1,6 +1,11 @@
 spring:
     application:
         name: jas-back
+    servlet:
+        multipart:
+            # 시큐어코딩 소스 ZIP 업로드
+            max-file-size: 300MB
+            max-request-size: 300MB
     datasource:
         url: jdbc:log4jdbc:postgresql://hq.nitl.co.kr:25432/postgres
         username: jasuser
@@ -31,6 +36,17 @@ jwt:
     secret: a8F3kL9mQ2xR7vN5pT1zW6cY4uI0oP3s
     expiration_time: 180000000
 #    expiration_time: 1800000
+
+jas:
+    chat:
+        # STOMP(WebSocket) 접속 허용 Origin (쉼표로 여러 개)
+        allowed-origins: http://localhost:8073
+    mcp:
+        # jas-mcp AI 추천 서버 (POST /recommend)
+        url: http://localhost:8000
+        # jas-mcp 의 RECOMMEND_API_TOKEN 과 같은 값 (비우면 헤더 생략)
+        token:
+        timeout-ms: 10000
 
 logging:
     level:

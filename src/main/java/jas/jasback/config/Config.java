@@ -32,12 +32,14 @@ public class Config implements WebMvcConfigurer {
         registry.addInterceptor(loginCheckInterceptor)
                 .addPathPatterns("/**")
                 .excludePathPatterns("/api/user/login", "/user/login",
-                    "/user/join"
+                    "/user/join",
+                    // 채팅 STOMP 는 CONNECT 헤더의 JWT 로 StompAuthInterceptor 에서 인증
+                    "/ws/**"
                 );
         // 로그인 확인 뒤 상단에서 선택한 프로젝트(X-Project-Id)를 검사해 request 속성 projectId 로 넘긴다
         registry.addInterceptor(projectInterceptor)
                 .addPathPatterns("/**")
-                .excludePathPatterns("/api/user/login", "/user/login", "/user/join");
+                .excludePathPatterns("/api/user/login", "/user/login", "/user/join", "/ws/**");
     }
 
     @Override

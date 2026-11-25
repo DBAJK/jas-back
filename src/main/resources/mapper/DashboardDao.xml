@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.dashboard.dao.DashboardDao">
+
+    <!--
+        대시보드 (/main/Home) : 선택한 프로젝트 기준 요약
+          자체 표준 건수 : T_STD_* (SRC_SE = 'JAS')  /  표준 변경 추이 : 확정 이력 T_JS_STD_* 의 반영일(APLCN_DT)
+          신청 : T_STD_REQ  /  보안 점검 : T_SEC_SCAN
+    -->
+
+    <select id="getStdCnt" resultType="BaseMap">
+        /* getStdCnt : 프로젝트 자체 표준 건수 */
+        SELECT
+            (SELECT COUNT(*) FROM T_STD_WORD W WHERE W.SRC_SE = 'JAS' AND W.PROJECT_ID = #{projectId}::INTEGER) AS WORD_CNT
+            , (SELECT COUNT(*) FROM T_STD_TERM T WHERE T.SRC_SE = 'JAS' AND T.PROJECT_ID = #{projectId}::INTEGER) AS TERM_CNT
+            , (SELECT COUNT(*) FROM T_STD_DOMAIN D WHERE D.SRC_SE = 'JAS' AND D.PROJECT_ID = #{projectId}::INTEGER) AS DMN_CNT
+            , (SELECT COUNT(*) FROM T_STD_WORD W WHERE W.SRC_SE = 'JAS' AND W.PROJECT_ID = #{projectId}::INTEGER
+                AND W.STTS_CD = 'DEPRECATED') AS DEPRECATED_CNT
+    </select>
+
+    <select id="getReqSummary" resultType="BaseMap">
+        /* getReqSummary : 프로젝트 승인 대기 · 내 신청 결과 (최근 30일) */
+        SELECT
+            COUNT(*) FILTER (WHERE R.STTS_CD = 'WAIT') AS WAIT_CNT
+            , COUNT(*) FILTER (WHERE R.STTS_CD = 'WAIT' AND R.SUBMIT_DT &lt; NOW() - INTERVAL '3 days') AS OVERDUE_CNT
+            , COUNT(*) FILTER (WHERE R.REQ_USER_ID = #{userId} AND R.STTS_CD = 'WAIT') AS MY_WAIT_CNT
+            , COUNT(*) FILTER (WHERE R.REQ_USER_ID = #{userId} AND R.STTS_CD IN ('APPROVED', 'PARTIAL')
+                AND R.PRCS_DT &gt;= NOW() - INTERVAL '30 days') AS MY_APRV_CNT
+            , COUNT(*) FILTER (WHERE R.REQ_USER_ID = #{userId} AND R.STTS_CD = 'REJECTED'
+                AND R.PRCS_DT &gt;= NOW() - INTERVAL '30 days') AS MY_RJCT_CNT
+        FROM
+            T_STD_REQ R
+        WHERE
+            R.PROJECT_ID = #{projectId}::INTEGER
+    </select>
+
+    <select id="getReqList" resultType="BaseMap">
+        /* getReqList : 표준관리자는 승인 대기 건(오래된 순), 그 밖의 사용자는 내 신청(최근 순) 5건 */
+        SELECT
+            R.REQ_SN, R.REQ_NO, R.REQ_CN, R.STTS_CD
+            , COALESCE(U.USER_NM, R.REQ_USER_ID) AS REQ_USER_NM
+            , (SELECT COUNT(*) FROM T_STD_REQ_ITEM I WHERE I.REQ_SN = R.REQ_SN) AS ITEM_CNT
+            , TO_CHAR(COALESCE(R.SUBMIT_DT, R.CRT_DT), 'YYYY-MM-DD HH24:MI') AS SUBMIT_DT
+            , TO_CHAR(R.PRCS_DT, 'YYYY-MM-DD HH24:MI') AS PRCS_DT
+            , CASE WHEN R.STTS_CD = 'WAIT' THEN (CURRENT_DATE - R.SUBMIT_DT::DATE) END AS WAIT_DAYS
+        FROM
+            T_STD_REQ R
+            LEFT JOIN T_USER U ON U.USER_ID = R.REQ_USER_ID
+        WHERE
+            R.PROJECT_ID = #{projectId}::INTEGER
+            <choose>
+                <when test='managerYn == "Y"'>
+                    AND R.STTS_CD = 'WAIT'
+                </when>
+                <otherwise>
+                    AND R.REQ_USER_ID = #{userId}
+                    AND R.STTS_CD &lt;&gt; 'DRAFT'
+                </otherwise>
+            </choose>
+        ORDER BY
+            <choose>
+                <when test='managerYn == "Y"'>R.SUBMIT_DT, R.REQ_SN</when>
+                <otherwise>COALESCE(R.PRCS_DT, R.SUBMIT_DT, R.CRT_DT) DESC, R.REQ_SN DESC</otherwise>
+            </choose>
+        LIMIT 5
+    </select>
+
+    <select id="getDailyChgList" resultType="BaseMap">
+        /* getDailyChgList : 최근 7일 일자별 표준 변경 건수 (단어 · 용어 · 도메인 확정 이력) */
+        WITH D AS (
+            SELECT GENERATE_SERIES(CURRENT_DATE - 6, CURRENT_DATE, INTERVAL '1 day')::DATE AS DT
+        ), H AS (
+            SELECT W.APLCN_DT::DATE AS DT, 'WORD' AS STD_SE FROM T_JS_STD_WORD W
+            WHERE W.PROJECT_ID = #{projectId}::INTEGER AND W.APLCN_DT &gt;= CURRENT_DATE - 6
+            UNION ALL
+            SELECT T.APLCN_DT::DATE, 'TERM' FROM T_JS_STD_TERM T
+            WHERE T.PROJECT_ID = #{projectId}::INTEGER AND T.APLCN_DT &gt;= CURRENT_DATE - 6
+            UNION ALL
+            SELECT M.APLCN_DT::DATE, 'DOMAIN' FROM T_JS_STD_DOMAIN M
+            WHERE M.PROJECT_ID = #{projectId}::INTEGER AND M.APLCN_DT &gt;= CURRENT_DATE - 6
+        )
+        SELECT
+            TO_CHAR(D.DT, 'YYYY-MM-DD') AS DT
+            , EXTRACT(ISODOW FROM D.DT)::INTEGER AS DOW
+            , COUNT(H.DT) AS CHG_CNT
+            , COUNT(H.DT) FILTER (WHERE H.STD_SE = 'WORD') AS WORD_CNT
+            , COUNT(H.DT) FILTER (WHERE H.STD_SE = 'TERM') AS TERM_CNT
+            , COUNT(H.DT) FILTER (WHERE H.STD_SE = 'DOMAIN') AS DMN_CNT
+        FROM
+            D
+            LEFT JOIN H ON H.DT = D.DT
+        GROUP BY
+            D.DT
+        ORDER BY
+            D.DT
+    </select>
+
+    <select id="getLatestScan" resultType="BaseMap">
+        /* getLatestScan : 프로젝트의 가장 최근 시큐어코딩 점검 */
+        SELECT
+            S.SCAN_SN, S.SCAN_NM, S.FILE_NM, S.STTS_CD
+            , S.FILE_CNT, S.FINDING_CNT, S.FIX_CNT, S.REVIEW_CNT, S.FP_CNT, S.FAIL_STEP
+            , TO_CHAR(S.CRT_DT, 'YYYY-MM-DD HH24:MI') AS CRT_DT
+            , TO_CHAR(S.END_DT, 'YYYY-MM-DD HH24:MI') AS END_DT
+            , (SELECT COUNT(*) FROM T_SEC_SCAN X WHERE X.PROJECT_ID = S.PROJECT_ID) AS SCAN_CNT
+        FROM
+            T_SEC_SCAN S
+        WHERE
+            S.PROJECT_ID = #{projectId}::INTEGER
+        ORDER BY
+            S.SCAN_SN DESC
+        LIMIT 1
+    </select>
+</mapper>

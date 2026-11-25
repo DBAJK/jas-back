@@ -25,5 +25,7 @@ public interface ProjectDao {
 
     int insertProjectUser(BaseMap body);
 
+    int updateProjectUserAuth(BaseMap body);
+
     int deleteProjectUser(BaseMap body);
 }

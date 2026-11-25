@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="jas.jasback.domain.std.dao.StdJsDao">
+
+    <!--
+        확정 영역 (T_JS_STD_*, sql/01_std.sql [12]) : 표준 변경 이력
+          작업 영역(T_STD_*)의 자체 표준(SRC_SE = 'JAS') 행이 바뀔 때마다 그 행을 그대로 떠서 다음 차수로 넣는다
+          직전 차수는 LTST_YN = 'N' 으로만 내린다 (closeLatest → insert* 순서. 최신 차수는 표준마다 하나)
+          상태 : DELETE 차수는 DISUSE, 작업 영역이 폐기예정이면 DEPRECATED, 그 밖에는 USE
+          ${table} · ${idCol} 은 StdJsHistWriter 가 정해진 값으로만 넘긴다
+    -->
+
+    <update id="closeLatest">
+        /* closeLatest */
+        UPDATE ${table}
+        SET
+            LTST_YN = 'N'
+            , MDFCN_DT = NOW()
+            , MDFR_ID = #{loginUserId}
+        WHERE
+            ${idCol} = #{stdId}
+            AND LTST_YN = 'Y'
+    </update>
+
+    <!-- ═══════ 바뀐 것이 없으면 차수를 올리지 않는다 (수정 화면에서 그대로 저장 등) ═══════ -->
+
+    <select id="countSameWord" resultType="int">
+        /* countSameWord */
+        SELECT COUNT(*)
+        FROM T_JS_STD_WORD J
+            JOIN T_STD_WORD W ON W.WORD_ID = J.WORD_ID
+        WHERE J.WORD_ID = #{stdId}
+            AND J.LTST_YN = 'Y'
+            AND J.CHG_SE &lt;&gt; 'DELETE'
+            AND J.STTS_CD = CASE WHEN W.STTS_CD = 'DEPRECATED' THEN 'DEPRECATED' ELSE 'USE' END
+            AND J.WORD_NM IS NOT DISTINCT FROM W.WORD_NM
+            AND J.ENG_NM IS NOT DISTINCT FROM COALESCE(W.ENG_NM, W.ENG_ABBR_NM)
+            AND J.ENG_ABBR_NM IS NOT DISTINCT FROM W.ENG_ABBR_NM
+            AND J.WORD_DC IS NOT DISTINCT FROM W.WORD_DC
+            AND J.WORD_SE IS NOT DISTINCT FROM W.WORD_SE
+            AND J.FRM_WORD_YN IS NOT DISTINCT FROM COALESCE(W.FRM_WORD_YN, 'N')
+            AND J.RPLC_WORD_ID IS NOT DISTINCT FROM W.RPLC_WORD_ID
+    </select>
+
+    <select id="countSameTerm" resultType="int">
+        /* countSameTerm */
+        SELECT COUNT(*)
+        FROM T_JS_STD_TERM J
+            JOIN T_STD_TERM T ON T.TERM_ID = J.TERM_ID
+        WHERE J.TERM_ID = #{stdId}
+            AND J.LTST_YN = 'Y'
+            AND J.CHG_SE &lt;&gt; 'DELETE'
+            AND J.STTS_CD = CASE WHEN T.STTS_CD = 'DEPRECATED' THEN 'DEPRECATED' ELSE 'USE' END
+            AND J.TERM_NM IS NOT DISTINCT FROM T.TERM_NM
+            AND J.ENG_ABBR_NM IS NOT DISTINCT FROM T.ENG_ABBR_NM
+            AND J.DMN_ID IS NOT DISTINCT FROM T.DMN_ID
+            AND J.CMPS_WORD_NM IS NOT DISTINCT FROM T.CMPS_WORD_NM
+            AND J.TERM_DC IS NOT DISTINCT FROM T.TERM_DC
+            AND J.PRVC_YN IS NOT DISTINCT FROM COALESCE(T.PRVC_YN, 'N')
+            AND J.ENCPT_YN IS NOT DISTINCT FROM COALESCE(T.ENCPT_YN, 'N')
+            AND J.ALWNC_VL IS NOT DISTINCT FROM T.ALWNC_VL
+            AND J.STRG_FRMT IS NOT DISTINCT FROM T.STRG_FRMT
+            AND J.EXPRS_FRMT IS NOT DISTINCT FROM T.EXPRS_FRMT
+    </select>
+
+    <select id="countSameDomain" resultType="int">
+        /* countSameDomain */
+        SELECT COUNT(*)
+        FROM T_JS_STD_DOMAIN J
+            JOIN T_STD_DOMAIN D ON D.DMN_ID = J.DMN_ID
+        WHERE J.DMN_ID = #{stdId}
+            AND J.LTST_YN = 'Y'
+            AND J.CHG_SE &lt;&gt; 'DELETE'
+            AND J.DMN_NM IS NOT DISTINCT FROM COALESCE(D.DMN_NM, D.DMN_ABBR)
+            AND J.DMN_ABBR IS NOT DISTINCT FROM D.DMN_ABBR
+            AND J.DATA_TYPE IS NOT DISTINCT FROM D.DATA_TYPE
+            AND J.DATA_LEN IS NOT DISTINCT FROM D.DATA_LEN
+            AND J.DATA_SCALE IS NOT DISTINCT FROM D.DATA_SCALE
+            AND J.DMN_DC IS NOT DISTINCT FROM D.DMN_DC
+            AND J.DMN_GROUP_NM IS NOT DISTINCT FROM D.DMN_GROUP_NM
+            AND J.DMN_CL_NM IS NOT DISTINCT FROM D.DMN_CL_NM
+    </select>
+
+    <!-- ═══════ 다음 차수 넣기 : 작업 영역 행을 그대로 뜬다 (자체 표준만) ═══════ -->
+
+    <insert id="insertWord">
+        /* insertWord : 확정 영역 단어 차수 */
+        INSERT INTO T_JS_STD_WORD (
+            WORD_ID, STD_ORDR, PROJECT_ID, CHG_SE, STTS_CD, LTST_YN
+            , WORD_NM, ENG_NM, ENG_ABBR_NM, WORD_DC, WORD_SE, FRM_WORD_YN, RPLC_WORD_ID
+            , APLCN_DT, CHG_RSN, REQ_SN, REQ_ITEM_SN, IMPORT_SN, APRVR_ID, CRT_DT, CREATR_ID
+        )
+        SELECT
+            W.WORD_ID
+            , COALESCE((SELECT MAX(J.STD_ORDR) FROM T_JS_STD_WORD J WHERE J.WORD_ID = W.WORD_ID), 0) + 1
+            , W.PROJECT_ID
+            , #{chgSe}
+            , CASE WHEN #{chgSe} = 'DELETE' THEN 'DISUSE' WHEN W.STTS_CD = 'DEPRECATED' THEN 'DEPRECATED' ELSE 'USE' END
+            , 'Y'
+            , W.WORD_NM, COALESCE(W.ENG_NM, W.ENG_ABBR_NM), W.ENG_ABBR_NM, W.WORD_DC, W.WORD_SE
+            , COALESCE(W.FRM_WORD_YN, 'N'), W.RPLC_WORD_ID
+            , NOW(), #{chgRsn}, #{reqSn}::BIGINT, #{reqItemSn}::INTEGER, #{importSn}::BIGINT, #{aprvrId}, NOW(), #{loginUserId}
+        FROM
+            T_STD_WORD W
+        WHERE
+            W.WORD_ID = #{stdId}
+            AND W.SRC_SE = 'JAS'
+            AND W.PROJECT_ID IS NOT NULL
+    </insert>
+
+    <insert id="insertTerm">
+        /* insertTerm : 확정 영역 용어 차수 */
+        INSERT INTO T_JS_STD_TERM (
+            TERM_ID, STD_ORDR, PROJECT_ID, CHG_SE, STTS_CD, LTST_YN
+            , TERM_NM, ENG_ABBR_NM, DMN_ID, CMPS_WORD_NM, TERM_DC, PRVC_YN, ENCPT_YN, ALWNC_VL
+            , STRG_FRMT, EXPRS_FRMT, ADMIN_STD_CD_NM, JRSDC_INST_NM
+            , APLCN_DT, CHG_RSN, REQ_SN, REQ_ITEM_SN, IMPORT_SN, APRVR_ID, CRT_DT, CREATR_ID
+        )
+        SELECT
+            T.TERM_ID
+            , COALESCE((SELECT MAX(J.STD_ORDR) FROM T_JS_STD_TERM J WHERE J.TERM_ID = T.TERM_ID), 0) + 1
+            , T.PROJECT_ID
+            , #{chgSe}
+            , CASE WHEN #{chgSe} = 'DELETE' THEN 'DISUSE' WHEN T.STTS_CD = 'DEPRECATED' THEN 'DEPRECATED' ELSE 'USE' END
+            , 'Y'
+            , T.TERM_NM, T.ENG_ABBR_NM, T.DMN_ID, T.CMPS_WORD_NM, T.TERM_DC
+            , COALESCE(T.PRVC_YN, 'N'), COALESCE(T.ENCPT_YN, 'N'), T.ALWNC_VL
+            , T.STRG_FRMT, T.EXPRS_FRMT, T.ADMIN_STD_CD_NM, T.JRSDC_INST_NM
+            , NOW(), #{chgRsn}, #{reqSn}::BIGINT, #{reqItemSn}::INTEGER, #{importSn}::BIGINT, #{aprvrId}, NOW(), #{loginUserId}
+        FROM
+            T_STD_TERM T
+        WHERE
+            T.TERM_ID = #{stdId}
+            AND T.SRC_SE = 'JAS'
+            AND T.PROJECT_ID IS NOT NULL
+    </insert>
+
+    <insert id="insertDomain">
+        /* insertDomain : 확정 영역 도메인 차수 */
+        INSERT INTO T_JS_STD_DOMAIN (
+            DMN_ID, STD_ORDR, PROJECT_ID, CHG_SE, STTS_CD, LTST_YN
+            , DMN_NM, DMN_ABBR, DATA_TYPE, DATA_LEN, DATA_SCALE, DMN_DC, DMN_GROUP_NM, DMN_CL_NM
+            , STRG_FRMT, EXPRS_FRMT, UNIT_NM, ALWNC_VL, PRVC_YN, ENCPT_YN
+            , APLCN_DT, CHG_RSN, REQ_SN, REQ_ITEM_SN, IMPORT_SN, APRVR_ID, CRT_DT, CREATR_ID
+        )
+        SELECT
+            D.DMN_ID
+            , COALESCE((SELECT MAX(J.STD_ORDR) FROM T_JS_STD_DOMAIN J WHERE J.DMN_ID = D.DMN_ID), 0) + 1
+            , D.PROJECT_ID
+            , #{chgSe}
+            , CASE WHEN #{chgSe} = 'DELETE' THEN 'DISUSE' ELSE 'USE' END
+            , 'Y'
+            , COALESCE(D.DMN_NM, D.DMN_ABBR), D.DMN_ABBR, D.DATA_TYPE, D.DATA_LEN, D.DATA_SCALE, D.DMN_DC
+            , D.DMN_GROUP_NM, D.DMN_CL_NM, D.STRG_FRMT, D.EXPRS_FRMT, D.UNIT_NM, D.ALWNC_VL
+            , COALESCE(D.PRVC_YN, 'N'), COALESCE(D.ENCPT_YN, 'N')
+            , NOW(), #{chgRsn}, #{reqSn}::BIGINT, #{reqItemSn}::INTEGER, #{importSn}::BIGINT, #{aprvrId}, NOW(), #{loginUserId}
+        FROM
+            T_STD_DOMAIN D
+        WHERE
+            D.DMN_ID = #{stdId}
+            AND D.SRC_SE = 'JAS'
+            AND D.PROJECT_ID IS NOT NULL
+    </insert>
+
+    <!-- ═══════ 승인 직전 중복 재확인 (제출 뒤 다른 신청 · 직접 등록으로 생겼을 수 있다) ═══════ -->
+
+    <select id="countJasAbbr" resultType="int">
+        /* countJasAbbr : 프로젝트 자체 표준 약어 (유니크 인덱스 UX_STD_*_JAS_ABBR 와 같은 범위 : 사용 여부와 무관) */
+        SELECT COUNT(*)
+        FROM ${table}
+        WHERE SRC_SE = 'JAS'
+            AND PROJECT_ID = #{projectId}::INTEGER
+            AND UPPER(${abbrCol}) = UPPER(#{abbr})
+    </select>
+
+    <select id="countJasDomainNm" resultType="int">
+        /* countJasDomainNm : 확정 영역 도메인명 유니크(UX_JS_STD_DOMAIN_NM)와 같은 범위 */
+        SELECT COUNT(*)
+        FROM T_JS_STD_DOMAIN
+        WHERE PROJECT_ID = #{projectId}::INTEGER
+            AND LTST_YN = 'Y'
+            AND STTS_CD &lt;&gt; 'DISUSE'
+            AND DMN_NM = #{nm}
+    </select>
+</mapper>
