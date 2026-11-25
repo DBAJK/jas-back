@@ -68,4 +68,7 @@ public interface ErdDao {
     int updateErdBranchHead(BaseMap body);
 
     int deleteErdBranch(BaseMap body);
+
+    // 프로젝트 표준 : 최신 차수의 사용 중인 표준용어 (+ 연결된 최신 도메인). ERD 컬럼이 표준인지 보는 기준
+    List<BaseMap> selectStdTermList(BaseMap body);
 }

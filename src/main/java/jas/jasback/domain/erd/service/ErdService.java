@@ -41,6 +41,7 @@ public class ErdService {
     private static final String MAIN_BRANCH_NM = "main";
 
     private final ErdDao erdDao;
+    private final ErdStandardService erdStandard;
     private final ObjectMapper objectMapper;
 
     // 저장할 내용을 테이블에 넣을 행으로 바꾼 것 (값은 정리가 끝난 상태)
@@ -281,7 +282,8 @@ public class ErdService {
         //   새 커밋을 만들지 않고 브랜치 끝만 그 커밋으로 옮긴다 (forwardBranch)
         Set<String> theirsAncestors = ancestors(commits, theirsId);
         if (theirsAncestors.contains(oursId)) {
-            return new BaseMap().set("alreadyMerged", false).set("fastForward", true).set("sourceCommitId", theirsId);
+            return new BaseMap().set("alreadyMerged", false).set("fastForward", true).set("sourceCommitId", theirsId)
+                    .set("standardViolations", isMain(branch) ? violationsOf(body, readSnapshot(erdId, theirsId)) : new ArrayList<>());
         }
 
         String baseId = null;
@@ -311,7 +313,13 @@ public class ErdService {
                 .set("warnings", result.warnings())
                 .set("positionDiffs", result.positionDiffs())
                 .set("subjectDiffs", result.subjectDiffs())
+                .set("standardViolations", isMain(branch) && result.snapshot() != null ? violationsOf(body, result.snapshot()) : new ArrayList<>())
                 .set("snapshot", result.snapshot());
+    }
+
+    // 합친 결과(스냅샷)에 들어 있는 표준 외 컬럼 : main 에 합칠 때만 쓴다
+    private List<BaseMap> violationsOf(BaseMap body, Map<String, Object> snapshot) {
+        return erdStandard.findViolations(text(body.get("projectId")), rows(snapshot.get("tables")));
     }
 
     // fast-forward : 브랜치 끝을 합칠 커밋으로 옮긴다 (새 커밋 없음). 현재 끝이 그 커밋의 조상일 때만 할 수 있다.
@@ -348,6 +356,7 @@ public class ErdService {
 
         if (isMain(branch)) {
             Map<String, Object> snapshot = readSnapshot(erdId, theirsId);
+            erdStandard.requireCompliant(text(body.get("projectId")), rows(snapshot.get("tables")), "합칠");
             String dbmsCd = text(snapshot.get("dbmsCd")) == null ? "POSTGRESQL" : text(snapshot.get("dbmsCd"));
             replaceMainContent(erdId, ((Number) erd.get("version")).intValue(), dbmsCd,
                     buildRows(rows(snapshot.get("subjects")), rows(snapshot.get("tables")), rows(snapshot.get("relations"))));
@@ -427,6 +436,11 @@ public class ErdService {
         String actualHead = text(branch.get("headCommitId"));
         if (!Objects.equals(clientHead, actualHead)) {
             throw new IllegalStateException(CONFLICT_MESSAGE);
+        }
+
+        // main 에는 표준에 없는 컬럼이 들어갈 수 없다 (브랜치에는 저장할 수 있다). 첫 저장(main 생성)도 같다
+        if (isMain(branch)) {
+            erdStandard.requireCompliant(projectId, tables, "저장");
         }
 
         Rows data = buildRows(subjects, tables, relations);
