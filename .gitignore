@@ -36,5 +36,3 @@ out/
 ### VS Code ###
 .vscode/
 
-### 로컬 비밀값 ###
-src/main/resources/application-local.yml

@@ -1,0 +1,20 @@
+# 개발용 비밀값 : 비공개 저장소라 팀이 같이 쓰도록 커밋한다. application.yml 이 이 파일을 읽어 덮어쓴다
+# 저장소를 공개하거나 외부인을 들일 때는 값을 바꾸고 이 파일을 커밋에서 뺀다. 운영 서버는 환경변수(JAS_*)로 준다
+# 형식은 application-local.yml.example 참고
+spring:
+    datasource:
+        password: workstudy
+
+jwt:
+    # 2026-11-27 보안 점검(H1)으로 새로 만든 키. 바꾸면 기존 로그인 토큰은 모두 무효가 된다
+    secret: 9EjS7mjsgQNGD5wF3JAvrNOYOJeaktq3n9kQNoQ_F89zVnn7fTtZZQEzZcsWLm26
+
+jas:
+    mcp:
+        # jas-mcp 의 RECOMMEND_API_TOKEN 과 같은 값. 지금은 비어 있음 (비우면 헤더 생략)
+        token:
+
+# 개발 PC 에서만 : 실행한 SQL 보기 (결과 표 jdbc.resultsettable 은 개인정보가 남아 켜지 않는다)
+logging:
+    level:
+        jdbc.sqltiming: info
