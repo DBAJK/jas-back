@@ -3,6 +3,8 @@
 <mapper namespace="jas.jasback.domain.code.dao.CodeDao">
 
     <select id="selectCodeList">
+        <bind name="codeNmLike" value="@jas.jasback.com.utilLike@escape(codeNm)"/>
+        <bind name="codeIdLike" value="@jas.jasback.com.utilLike@escape(codeId)"/>
         /* selectCodeList */
         SELECT
             CODE_ID
@@ -14,10 +16,10 @@
         WHERE
             1=1
             <if test="codeNm != null and codeNm != ''">
-                AND CODE_NM LIKE '%' || #{codeNm} || '%'
+                AND CODE_NM LIKE '%' || #{codeNmLike} || '%'
             </if>
             <if test="codeId != null and codeId != ''">
-                AND CODE_ID LIKE '%' || #{codeId} || '%'
+                AND CODE_ID LIKE '%' || #{codeIdLike} || '%'
             </if>
         ORDER BY
             CODE_ID, CRT_DT

@@ -1,0 +1,19 @@
+# 이 파일을 같은 폴더에 application-local.yml 로 복사해 값을 채운다. application-local.yml 은 커밋하지 않는다.
+# 환경변수 JAS_DB_PASSWORD · JAS_JWT_SECRET · JAS_MCP_TOKEN 으로 넣어도 된다.
+spring:
+    datasource:
+        password: <DB 비밀번호>
+
+jwt:
+    # 32바이트 이상 무작위 값. 예) python -c "import secrets; print(secrets.token_urlsafe(48))"
+    secret: <JWT 서명 키>
+
+jas:
+    mcp:
+        # jas-mcp 의 RECOMMEND_API_TOKEN 과 같은 값 (비우면 헤더 생략)
+        token: <내부 토큰>
+
+# 개발 PC 에서 실행한 SQL 을 보려면 (운영에서는 넣지 않는다)
+# logging:
+#     level:
+#         jdbc.sqltiming: info

@@ -3,6 +3,8 @@
 <mapper namespace="jas.jasback.domain.auth.dao.AuthDao">
 
     <select id="selectAuthList">
+        <bind name="authIdLike" value="@jas.jasback.com.utilLike@escape(authId)"/>
+        <bind name="authNmLike" value="@jas.jasback.com.utilLike@escape(authNm)"/>
         /* selectAuthList */
         SELECT
             AUTH_ID
@@ -15,10 +17,10 @@
         WHERE
             1=1
             <if test="authId != null and authId != ''">
-                AND AUTH_ID LIKE '%' || #{authId} || '%'
+                AND AUTH_ID LIKE '%' || #{authIdLike} || '%'
             </if>
             <if test="authNm != null and authNm != ''">
-                AND AUTH_NM LIKE '%' || #{authNm} || '%'
+                AND AUTH_NM LIKE '%' || #{authNmLike} || '%'
             </if>
         ORDER BY
             AUTH_ID

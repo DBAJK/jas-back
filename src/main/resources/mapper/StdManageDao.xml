@@ -271,6 +271,7 @@
         이미 동의어로 등록했거나(T_STD_SYNONYM) 반려한(T_STD_SIMILAR_RJCT) 쌍은 뺀다
     -->
     <select id="getSimilarPairList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getSimilarPairList */
         SELECT
             *
@@ -334,8 +335,8 @@
                     AND ((S.STD_ID = X.ID_A AND S.SYN_NM = X.NM_B) OR (S.STD_ID = X.ID_B AND S.SYN_NM = X.NM_A))
             )
             <if test="keyword != null and keyword != ''">
-                AND (X.NM_A LIKE '%' || #{keyword} || '%' OR X.NM_B LIKE '%' || #{keyword} || '%'
-                     OR UPPER(X.ABBR_A) LIKE '%' || UPPER(#{keyword}) || '%' OR UPPER(X.ABBR_B) LIKE '%' || UPPER(#{keyword}) || '%')
+                AND (X.NM_A LIKE '%' || #{keywordLike} || '%' OR X.NM_B LIKE '%' || #{keywordLike} || '%'
+                     OR UPPER(X.ABBR_A) LIKE '%' || UPPER(#{keywordLike}) || '%' OR UPPER(X.ABBR_B) LIKE '%' || UPPER(#{keywordLike}) || '%')
             </if>
         ORDER BY
             GREATEST(X.NM_SCORE, X.ABBR_SCORE) DESC, X.NM_A
@@ -389,6 +390,7 @@
     </sql>
 
     <select id="getCodeTermList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getCodeTermList : 코드성 용어와 등록된 코드값 수 */
         SELECT
             T.TERM_ID, T.TERM_NM, T.ENG_ABBR_NM, COALESCE(T.STTS_CD, 'USE') AS STTS_CD
@@ -401,7 +403,7 @@
         WHERE
             <include refid="codeTermWhere"/>
             <if test="keyword != null and keyword != ''">
-                AND (T.TERM_NM ILIKE '%' || #{keyword} || '%' OR T.ENG_ABBR_NM ILIKE '%' || #{keyword} || '%')
+                AND (T.TERM_NM ILIKE '%' || #{keywordLike} || '%' OR T.ENG_ABBR_NM ILIKE '%' || #{keywordLike} || '%')
             </if>
         ORDER BY T.TERM_NM
         LIMIT 1000

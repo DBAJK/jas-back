@@ -2,6 +2,7 @@ package jas.jasback.config;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jas.jasback.com.security.ActiveUserChecker;
 import jas.jasback.com.security.jwt.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -11,6 +12,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 @RequiredArgsConstructor
 public class LoginCheckInterceptor implements HandlerInterceptor {
     private final JwtUtil jwtUtil;
+    private final ActiveUserChecker activeUserChecker;
 
     @Override
     public boolean preHandle(HttpServletRequest request,
@@ -30,7 +32,8 @@ public class LoginCheckInterceptor implements HandlerInterceptor {
 
         String token = bearerToken.substring(7);
 
-        if (jwtUtil.validateToken(token)) {
+        // 서명 · 만료에 더해, 권한이 회수된(또는 지워진) 사용자의 토큰은 받지 않는다 (ActiveUserChecker, 1분 캐시)
+        if (jwtUtil.validateToken(token) && activeUserChecker.isActive(jwtUtil.getUserIdFromToken(token))) {
             String userId = jwtUtil.getUserIdFromToken(token);
             request.setAttribute("loginUserId", userId);
             return true;

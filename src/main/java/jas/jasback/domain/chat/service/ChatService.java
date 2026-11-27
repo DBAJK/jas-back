@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jas.jasback.com.BaseMap;
 import jas.jasback.domain.chat.dao.ChatDao;
+import jas.jasback.domain.ntf.service.NtfService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -12,7 +13,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 채널 · 메시지 저장과 STOMP 브로드캐스트
@@ -25,9 +31,11 @@ public class ChatService {
     private static final String TOPIC = "/topic/chat/";
     private static final String DM_PREFIX = "DM_";
     private static final int PAGE_SIZE = 50;
+    private static final Pattern MENTION = Pattern.compile("(?:^|\\s)@([^\\s@]+)");
 
     private final ChatDao chatDao;
     private final ChatAccessChecker accessChecker;
+    private final NtfService ntfService;
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
 
@@ -51,6 +59,7 @@ public class ChatService {
         return new BaseMap()
                 .set("channels", chatDao.getChannelList(param))
                 .set("isManager", manager)
+                .set("isSysAdmin", accessChecker.isSysAdmin(userId))
                 .set("userId", userId);
     }
 
@@ -116,7 +125,47 @@ public class ChatService {
                 .set("cardSe", null)
                 .set("cardData", null)
                 .set("fileNm", fileNm);
-        return insertAndBroadcast(message);
+        BaseMap saved = insertAndBroadcast(message);
+        notifyMentions(channel, userId, content, saved);
+        return saved;
+    }
+
+    /**
+     * @멘션 알림 : 메시지의 @이름(공백 뺀 이름) · @아이디 와 맞는 사용자 중 이 채널을 볼 수 있는 사람에게 (보낸 사람 제외)
+     * [이동] 하면 그 채널의 그 메시지로 간다. 알림이 실패해도 메시지 전송에는 영향이 없다 (NtfService)
+     */
+    private void notifyMentions(BaseMap channel, String userId, String content, BaseMap saved) {
+        Object projectId = channel.get("projectId");
+        if (projectId == null || content == null || content.indexOf('@') < 0) {
+            return;
+        }
+        Set<String> names = new LinkedHashSet<>();
+        Matcher matcher = MENTION.matcher(content);
+        while (matcher.find()) {
+            String name = matcher.group(1).replaceAll("[.,!?:;)\\]}]+$", "");
+            if (!name.isEmpty()) {
+                names.add(name);
+            }
+        }
+        if (names.isEmpty()) {
+            return;
+        }
+        String channelId = (String) channel.get("channelId");
+        List<String> targets = chatDao.getMentionUserIds(new BaseMap()
+                        .set("projectId", projectId)
+                        .set("names", new ArrayList<>(names))).stream()
+                .filter(id -> !id.equals(userId) && accessChecker.canAccess(channelId, id))
+                .toList();
+        if (targets.isEmpty()) {
+            return;
+        }
+        String sender = chatDao.getUserNm(new BaseMap().set("userId", userId));
+        String channelNm = String.valueOf(channel.get("channelNm"));
+        ntfService.notify(targets, List.of(userId), projectId, "MENTION",
+                (sender == null ? userId : sender) + " 님이 " + channelNm + " 채널에서 회원님을 언급했습니다",
+                content.length() > 200 ? content.substring(0, 200) + "…" : content,
+                "/chat/ChatRoom",
+                Map.of("channelId", channelId, "msgId", String.valueOf(saved.get("msgId"))));
     }
 
     public List<BaseMap> searchMessageList(String channelId, String keyword, String userId) {
@@ -140,6 +189,26 @@ public class ChatService {
         BaseMap saved = getMessage(msgId);
         send((String) saved.get("channelId"), event("UPDATE", saved));
         return saved;
+    }
+
+    /** 메시지 삭제 : 보낸 본인 또는 시스템 관리자. 지운 메시지는 DEL_YN 으로 숨기고, 채널에 DELETE 이벤트를 보낸다 */
+    public BaseMap deleteMessage(Object msgId, String userId) {
+        BaseMap message = getMessage(msgId);
+        if (message == null) {
+            throw new IllegalArgumentException("존재하지 않는 메시지입니다.");
+        }
+        String channelId = (String) message.get("channelId");
+        getAccessibleChannel(channelId, userId);
+        // 표준봇(BOT) 메시지는 sndrId 가 'BOT' 이라 본인 메시지가 될 수 없다
+        boolean mine = userId != null && userId.equals(String.valueOf(message.get("sndrId")));
+        if (!mine && !accessChecker.isSysAdmin(userId)) {
+            throw new IllegalStateException("본인이 보낸 메시지만 삭제할 수 있습니다.");
+        }
+
+        chatDao.deleteMessage(new BaseMap().set("msgId", msgId));
+        BaseMap deleted = new BaseMap().set("msgId", message.get("msgId")).set("channelId", channelId);
+        send(channelId, event("DELETE", deleted));
+        return deleted;
     }
 
     public void markRead(String channelId, Object msgId, String userId) {
@@ -241,7 +310,7 @@ public class ChatService {
     }
 
     public static String escapeLike(String value) {
-        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return jas.jasback.com.utilLike.escape(value);
     }
 
     private BaseMap insertAndBroadcast(BaseMap message) {

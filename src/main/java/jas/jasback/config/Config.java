@@ -16,6 +16,7 @@ import java.util.List;
 public class Config implements WebMvcConfigurer {
     private final LoginCheckInterceptor loginCheckInterceptor;
     private final ProjectInterceptor projectInterceptor;
+    private final SystemAdminInterceptor systemAdminInterceptor;
     private final QueryParamResolver queryParamResolver;
 
     @Override
@@ -40,6 +41,9 @@ public class Config implements WebMvcConfigurer {
         registry.addInterceptor(projectInterceptor)
                 .addPathPatterns("/**")
                 .excludePathPatterns("/api/user/login", "/user/login", "/user/join", "/ws/**");
+        // 시스템관리 변경 API 는 시스템 관리자만 (로그인 확인 뒤)
+        registry.addInterceptor(systemAdminInterceptor)
+                .addPathPatterns("/system/**");
     }
 
     @Override

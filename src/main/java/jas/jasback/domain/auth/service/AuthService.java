@@ -7,12 +7,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 
 import static jas.jasback.com.utilQuery.updateQuery;
 
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+    private static final List<String> SYSTEM_AUTH = List.of("admin", "dbadmin", "user");
+
     private final AuthDao authDao;
 
     public List<BaseMap> selectAuthList(BaseMap body) {
@@ -26,6 +29,18 @@ public class AuthService {
         int deleteResult = 0;
         int updateResult = 0;
         int insertResult = 0;
+
+        // admin · dbadmin · user 는 서버 코드가 이름으로 쓰는 권한이라 지울 수 없고, admin 은 미사용으로 바꿀 수 없다
+        for (Object row : rows(body, "delRows")) {
+            if (row instanceof Map<?, ?> map && map.get("authId") != null && SYSTEM_AUTH.contains(map.get("authId").toString())) {
+                throw new IllegalArgumentException("기본 권한(" + map.get("authId") + ")은 삭제할 수 없습니다.");
+            }
+        }
+        for (Object row : rows(body, "updRows")) {
+            if (row instanceof Map<?, ?> map && "admin".equals(String.valueOf(map.get("authId"))) && "N".equals(String.valueOf(map.get("useYn")))) {
+                throw new IllegalArgumentException("시스템 관리자 권한(admin)은 미사용으로 바꿀 수 없습니다.");
+            }
+        }
 
         if (hasRows(body, "delRows")) deleteResult = authDao.deleteAuth(query);
         if (hasRows(body, "updRows")) updateResult = authDao.updateAuth(query);
@@ -53,6 +68,10 @@ public class AuthService {
         }
 
         return new BaseMap().set("saveResult", saveResult);
+    }
+
+    private List<?> rows(BaseMap body, String key) {
+        return body.get(key) instanceof List<?> rows ? rows : List.of();
     }
 
     private boolean hasRows(BaseMap body, String key) {

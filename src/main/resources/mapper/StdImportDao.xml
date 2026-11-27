@@ -25,6 +25,7 @@
     <!-- ═══════════════ 목록 ═══════════════ -->
 
     <select id="getWordList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getWordList : 가져올 공통 표준 단어 */
         SELECT
             S.WORD_ID AS SRC_ID
@@ -40,8 +41,8 @@
             <include refid="srcWhere"><property name="alias" value="S"/></include>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    S.WORD_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(S.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    S.WORD_NM LIKE '%' || #{keywordLike} || '%'
+                    OR UPPER(S.ENG_ABBR_NM) LIKE '%' || UPPER(#{keywordLike}) || '%'
                 )
             </if>
         ORDER BY
@@ -50,6 +51,7 @@
     </select>
 
     <select id="getTermList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getTermList : 가져올 공통 표준 용어 (참고 : 구성 단어 · 도메인) */
         SELECT
             S.TERM_ID AS SRC_ID
@@ -71,8 +73,8 @@
             <include refid="srcWhere"><property name="alias" value="S"/></include>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    S.TERM_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(S.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    S.TERM_NM LIKE '%' || #{keywordLike} || '%'
+                    OR UPPER(S.ENG_ABBR_NM) LIKE '%' || UPPER(#{keywordLike}) || '%'
                 )
             </if>
         ORDER BY
@@ -81,6 +83,7 @@
     </select>
 
     <select id="getDomainList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getDomainList : 가져올 공통 표준 도메인 (원천 분류어는 허용 분류어 목록이라 자체 표준에서는 1개로 정해야 한다) */
         SELECT
             S.DMN_ID AS SRC_ID
@@ -97,8 +100,8 @@
             <include refid="srcWhere"><property name="alias" value="S"/></include>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    S.DMN_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(S.DMN_ABBR) LIKE '%' || UPPER(#{keyword}) || '%'
+                    S.DMN_NM LIKE '%' || #{keywordLike} || '%'
+                    OR UPPER(S.DMN_ABBR) LIKE '%' || UPPER(#{keywordLike}) || '%'
                 )
             </if>
         ORDER BY

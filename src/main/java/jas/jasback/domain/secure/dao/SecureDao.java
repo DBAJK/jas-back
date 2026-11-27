@@ -13,6 +13,8 @@ public interface SecureDao {
 
     int insertScan(BaseMap body);
 
+    int countActiveScan(BaseMap body);
+
     int updateScanStatus(BaseMap body);
 
     int updateScanCount(BaseMap body);

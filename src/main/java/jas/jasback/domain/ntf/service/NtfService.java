@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 @Service
 public class NtfService {
     public static final String TOPIC = "/topic/ntf/";
-    public static final List<String> NTF_TY = List.of("APRV_REQ", "APPROVED", "REJECTED", "STD_CHG", "VERIFY");
+    public static final List<String> NTF_TY = List.of("APRV_REQ", "APPROVED", "REJECTED", "STD_CHG", "VERIFY", "MENTION");
     private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
 
     private final NtfDao ntfDao;

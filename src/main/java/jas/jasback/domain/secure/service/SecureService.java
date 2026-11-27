@@ -21,6 +21,11 @@ import java.util.*;
 @RequiredArgsConstructor
 public class SecureService {
     public static final List<String> FILE_EXTS = List.of("java", "jsp", "xml", "properties", "yml", "yaml");
+    /** 서버 전체에서 대기 · 점검 중일 수 있는 점검 수 (실행기 2개 + 대기). AsyncConfig 대기열(100)보다 작게 */
+    static final int MAX_ACTIVE_SCAN = 10;
+
+    /** 점검 요청을 처리하는 중인 사용자 (같은 사용자의 동시 요청 막기) */
+    private final Set<String> starting = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final SecureDao secureDao;
     private final SecureScanWorker secureScanWorker;
@@ -43,26 +48,42 @@ public class SecureService {
         }
         if (exts.isEmpty()) throw new IllegalArgumentException("점검할 파일 유형을 하나 이상 골라 주세요.");
 
-        // 요청이 끝나면 업로드 임시 파일이 지워지므로 따로 옮겨 둔다 (점검이 끝나면 워커가 지운다)
-        Path zipPath;
-        try {
-            zipPath = Files.createTempFile("jas-secure-", ".zip");
-            file.transferTo(zipPath);
-        } catch (IOException e) {
-            throw new IllegalStateException("업로드한 파일을 저장하지 못했습니다.");
+        // 동시 점검 제한 (보안 점검 L7) : ZIP 은 최대 300MB 라 대기열이 쌓이면 디스크와 CPU 를 다 쓸 수 있다
+        //   사용자당 진행 중 1건, 서버 전체 MAX_ACTIVE_SCAN 건. 같은 사용자가 동시에 보낸 요청은 starting 으로 막는다
+        if (userId == null || !starting.add(userId)) {
+            throw new IllegalStateException("진행 중인 점검이 있습니다. 끝난 뒤에 다시 요청해 주세요.");
         }
+        try {
+            if (secureDao.countActiveScan(new BaseMap().set("loginUserId", userId)) > 0) {
+                throw new IllegalStateException("진행 중인 점검이 있습니다. 끝난 뒤에 다시 요청해 주세요.");
+            }
+            if (secureDao.countActiveScan(new BaseMap()) >= MAX_ACTIVE_SCAN) {
+                throw new IllegalStateException("지금 점검 요청이 많습니다. 잠시 뒤에 다시 요청해 주세요.");
+            }
 
-        BaseMap scan = new BaseMap()
-                .set("projectId", projectId)
-                .set("scanNm", name)
-                .set("fileNm", fileNm.length() > 300 ? fileNm.substring(0, 300) : fileNm)
-                .set("fileExts", String.join(",", exts))
-                .set("loginUserId", userId);
-        secureDao.insertScan(scan);
-        long scanSn = ((Number) scan.get("scanSn")).longValue();
+            // 요청이 끝나면 업로드 임시 파일이 지워지므로 따로 옮겨 둔다 (점검이 끝나면 워커가 지운다)
+            Path zipPath;
+            try {
+                zipPath = Files.createTempFile("jas-secure-", ".zip");
+                file.transferTo(zipPath);
+            } catch (IOException e) {
+                throw new IllegalStateException("업로드한 파일을 저장하지 못했습니다.");
+            }
 
-        secureScanWorker.run(scanSn, projectId, zipPath, exts);
-        return new BaseMap().set("scanSn", scanSn);
+            BaseMap scan = new BaseMap()
+                    .set("projectId", projectId)
+                    .set("scanNm", name)
+                    .set("fileNm", fileNm.length() > 300 ? fileNm.substring(0, 300) : fileNm)
+                    .set("fileExts", String.join(",", exts))
+                    .set("loginUserId", userId);
+            secureDao.insertScan(scan);
+            long scanSn = ((Number) scan.get("scanSn")).longValue();
+
+            secureScanWorker.run(scanSn, projectId, zipPath, exts);
+            return new BaseMap().set("scanSn", scanSn);
+        } finally {
+            starting.remove(userId);
+        }
     }
 
     public List<BaseMap> getScanList(Integer projectId) {

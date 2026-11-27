@@ -47,6 +47,7 @@
     </sql>
 
     <select id="getWordList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getWordList : 표준단어 목록 (자체 표준 + 공통 표준) */
         SELECT
             X.*
@@ -131,9 +132,9 @@
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    X.WORD_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(X.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
-                    OR UPPER(X.ENG_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    X.WORD_NM LIKE '%' || #{keywordLike} || '%'
+                    OR UPPER(X.ENG_ABBR_NM) LIKE '%' || UPPER(#{keywordLike}) || '%'
+                    OR UPPER(X.ENG_NM) LIKE '%' || UPPER(#{keywordLike}) || '%'
                 )
             </if>
         ORDER BY
@@ -142,6 +143,7 @@
     </select>
 
     <select id="getSynonymList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getSynonymList : 동의어(유사어) 목록 */
         SELECT
             S.SYN_ID
@@ -163,8 +165,8 @@
             <include refid="projectWhere"><property name="alias" value="S"/></include>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    S.SYN_NM LIKE '%' || #{keyword} || '%'
-                    OR COALESCE(SW.WORD_NM, ST.TERM_NM) LIKE '%' || #{keyword} || '%'
+                    S.SYN_NM LIKE '%' || #{keywordLike} || '%'
+                    OR COALESCE(SW.WORD_NM, ST.TERM_NM) LIKE '%' || #{keywordLike} || '%'
                 )
             </if>
         ORDER BY
@@ -173,6 +175,7 @@
     </select>
 
     <select id="getTermList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getTermList : 표준용어 목록 (자체 표준 + 공통 표준, 구성 단어 · 도메인 매핑) */
         SELECT
             X.*
@@ -255,8 +258,8 @@
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    X.TERM_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(X.ENG_ABBR_NM) LIKE '%' || UPPER(#{keyword}) || '%'
+                    X.TERM_NM LIKE '%' || #{keywordLike} || '%'
+                    OR UPPER(X.ENG_ABBR_NM) LIKE '%' || UPPER(#{keywordLike}) || '%'
                 )
             </if>
         ORDER BY
@@ -265,6 +268,7 @@
     </select>
 
     <select id="getDomainList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getDomainList : 도메인 목록 (자체 표준 + 공통 표준, 사용 용어 수 포함) */
         SELECT
             X.*
@@ -338,8 +342,8 @@
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    X.DMN_NM LIKE '%' || #{keyword} || '%'
-                    OR UPPER(X.DMN_ABBR) LIKE '%' || UPPER(#{keyword}) || '%'
+                    X.DMN_NM LIKE '%' || #{keywordLike} || '%'
+                    OR UPPER(X.DMN_ABBR) LIKE '%' || UPPER(#{keywordLike}) || '%'
                 )
             </if>
         ORDER BY

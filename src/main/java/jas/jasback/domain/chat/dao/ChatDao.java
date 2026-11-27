@@ -39,6 +39,12 @@ public interface ChatDao {
 
     int updatePin(BaseMap body);
 
+    int deleteMessage(BaseMap body);
+
+    int countSysAdmin(BaseMap body);
+
+    List<String> getMentionUserIds(BaseMap body);
+
     int updateLastRead(BaseMap body);
 
     int getManagerCount(BaseMap body);

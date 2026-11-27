@@ -18,15 +18,19 @@ import static jas.jasback.com.utilQuery.updateQuery;
 public class ProjectService {
     private static final List<String> PRJ_AUTH = List.of("MNGR", "USER");
     private static final String PROJECT_DETAIL = "/project/ProjectDetail";
+    private static final String PROJECT_MANAGE = "/project/ProjectManage";
     private final ProjectDao projectDao;
     private final utilMenuAuth menuAuth;
     private final ChatService chatService;
 
+    // 전체 프로젝트 목록 · 상세는 프로젝트 관리 화면의 조회 권한(R)이 있어야 한다. 내 프로젝트는 getSessionProject
     public List<BaseMap> selectProjectList(BaseMap body) {
+        menuAuth.require(updateQuery(body).getString("loginUserId"), "R", PROJECT_MANAGE, PROJECT_DETAIL);
         return projectDao.selectProjectList(body);
     }
 
     public BaseMap selectProject(BaseMap body) {
+        menuAuth.require(updateQuery(body).getString("loginUserId"), "R", PROJECT_MANAGE, PROJECT_DETAIL);
         BaseMap res = projectDao.selectProject(body);
         return res == null ? new BaseMap() : res;
     }
@@ -36,6 +40,8 @@ public class ProjectService {
         BaseMap project = normalize(body);
         validate(project);
         BaseMap query = updateQuery(project);
+        // 프로젝트 등록 · 수정 · 삭제도 참여자 저장과 같이 프로젝트 상세 화면의 메뉴 권한(C · U · D)을 서버에서 본다
+        menuAuth.require(query.getString("loginUserId"), "C", PROJECT_DETAIL);
         int res = projectDao.insertProject(query);
         // 채팅은 프로젝트마다 다르다 : 협의 · 승인 채널을 함께 만든다 (표준봇 DM 은 사용자가 처음 들어올 때)
         chatService.createProjectChannels(query.get("projectId"), query.getString("loginUserId"));
@@ -49,7 +55,9 @@ public class ProjectService {
             throw new IllegalArgumentException("프로젝트가 존재하지 않습니다.");
         }
         validate(project);
-        return new BaseMap().set("res", projectDao.updateProject(updateQuery(project)));
+        BaseMap query = updateQuery(project);
+        menuAuth.require(query.getString("loginUserId"), "U", PROJECT_DETAIL);
+        return new BaseMap().set("res", projectDao.updateProject(query));
     }
 
     @Transactional
@@ -58,7 +66,9 @@ public class ProjectService {
         if (project.get("projectId") == null) {
             throw new IllegalArgumentException("프로젝트가 존재하지 않습니다.");
         }
-        int res = projectDao.deleteProject(updateQuery(project));
+        BaseMap query = updateQuery(project);
+        menuAuth.require(query.getString("loginUserId"), "D", PROJECT_DETAIL);
+        int res = projectDao.deleteProject(query);
         chatService.closeProjectChannels(project.get("projectId"));
         return new BaseMap().set("res", res);
     }
@@ -68,7 +78,18 @@ public class ProjectService {
         return new BaseMap().set("projectList", projectDao.selectMyProjectList(new BaseMap().set("userId", userId)));
     }
 
+    // 참여자 목록 : 프로젝트 상세 조회 권한(R)이 있거나, 그 프로젝트에 속한 사용자(채팅 @멘션 목록, DB관리자는 모든 프로젝트)
     public List<BaseMap> selectProjectUserList(BaseMap body) {
+        String loginUserId = updateQuery(body).getString("loginUserId");
+        Integer projectId;
+        try {
+            projectId = Integer.valueOf(text(body, "projectId"));
+        } catch (NumberFormatException | NullPointerException e) {
+            throw new IllegalArgumentException("프로젝트 정보가 올바르지 않습니다.");
+        }
+        if (projectDao.countProjectAccess(new BaseMap().set("userId", loginUserId).set("projectId", projectId)) == 0) {
+            menuAuth.require(loginUserId, "R", PROJECT_DETAIL);
+        }
         return projectDao.selectProjectUserList(body);
     }
 

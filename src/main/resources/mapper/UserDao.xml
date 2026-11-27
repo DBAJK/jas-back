@@ -2,15 +2,18 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="jas.jasback.domain.user.dao.UserDao">
 
-    <select id="userLogin">
-        /* userLogin */
+    <!-- 로그인 · 비밀번호 확인용 : 아이디로 해시를 읽고 비교는 서버(utilPassword)에서 한다. USER_PWD 는 응답에 싣지 않는다 (UserService) -->
+    <select id="selectLoginUser" resultType="BaseMap">
+        /* selectLoginUser */
         SELECT
-            *
+            USER_ID
+            , USER_NM
+            , AUTH_ID
+            , USER_PWD
         FROM
             T_USER
         WHERE
             USER_ID = #{id}
-            AND USER_PWD = #{password}
     </select>
 
     <insert id="insertUser">
@@ -74,7 +77,7 @@
             USER_ID = #{loginUserId}
     </update>
 
-    <!-- 현재 비밀번호가 맞을 때만 변경된다 (0건이면 현재 비밀번호 불일치) -->
+    <!-- 현재 비밀번호 확인은 서버(UserService.updateMyPassword)에서 하고, 새 비밀번호는 BCrypt 해시로 받는다 -->
     <update id="updateMyPassword">
         /* updateMyPassword */
         UPDATE
@@ -85,11 +88,12 @@
             , MDFR_ID = #{loginUserId}
         WHERE
             USER_ID = #{loginUserId}
-            AND USER_PWD = #{currentPassword}
     </update>
 
     <!-- ───────── 사용자 관리 (권한 부여) ───────── -->
     <select id="selectUserList">
+        <bind name="userIdLike" value="@jas.jasback.com.utilLike@escape(userId)"/>
+        <bind name="userNmLike" value="@jas.jasback.com.utilLike@escape(userNm)"/>
         /* selectUserList : 비밀번호는 조회하지 않는다 */
         SELECT
             U.USER_ID
@@ -101,10 +105,10 @@
         WHERE
             1=1
             <if test="userId != null and userId != ''">
-                AND U.USER_ID LIKE '%' || #{userId} || '%'
+                AND U.USER_ID LIKE '%' || #{userIdLike} || '%'
             </if>
             <if test="userNm != null and userNm != ''">
-                AND U.USER_NM LIKE '%' || #{userNm} || '%'
+                AND U.USER_NM LIKE '%' || #{userNmLike} || '%'
             </if>
             <if test="authId != null and authId != ''">
                 AND U.AUTH_ID = #{authId}
@@ -132,5 +136,22 @@
         ) AS v(userId, authId)
         WHERE u.USER_ID = v.userId
     </update>
+
+    <!-- 사용자 권한 저장 검증 : 있는 권한ID 인지, 저장 뒤에도 시스템 관리자가 남는지 -->
+    <select id="selectAuthIdList" resultType="string">
+        /* selectAuthIdList */
+        SELECT AUTH_ID FROM T_AUTH
+    </select>
+
+    <!-- 토큰이 아직 쓸 수 있는 사용자인지 : 있고 시스템 권한이 있어야 한다 (ActiveUserChecker) -->
+    <select id="countActiveUser" resultType="int">
+        /* countActiveUser */
+        SELECT COUNT(*) FROM T_USER WHERE USER_ID = #{userId} AND COALESCE(AUTH_ID, '') &lt;&gt; ''
+    </select>
+
+    <select id="countSysAdmin" resultType="int">
+        /* countSysAdmin : 시스템 관리자(admin) 수 */
+        SELECT COUNT(*) FROM T_USER WHERE AUTH_ID = 'admin'
+    </select>
 
 </mapper>

@@ -7,7 +7,7 @@ import java.util.List;
 
 @Mapper
 public interface UserDao {
-    BaseMap userLogin(BaseMap body);
+    BaseMap selectLoginUser(BaseMap body);
 
     int getUserCheckIdYn(BaseMap body);
 
@@ -22,4 +22,10 @@ public interface UserDao {
     List<BaseMap> selectUserList(BaseMap body);
 
     int updateUserAuth(BaseMap body);
+
+    List<String> selectAuthIdList();
+
+    int countSysAdmin();
+
+    int countActiveUser(BaseMap body);
 }

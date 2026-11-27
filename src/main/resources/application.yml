@@ -1,6 +1,9 @@
 spring:
     application:
         name: jas-back
+    config:
+        # 비밀값(DB 비밀번호 · JWT 키 · MCP 토큰)은 커밋하지 않는 이 파일에 둔다
+        import: optional:classpath:application-local.yml
     servlet:
         multipart:
             # 시큐어코딩 소스 ZIP 업로드
@@ -9,12 +12,14 @@ spring:
     datasource:
         url: jdbc:log4jdbc:postgresql://hq.nitl.co.kr:25432/postgres
         username: jasuser
-        password: workstudy
+        # 비밀값은 application-local.yml 또는 환경변수 JAS_DB_PASSWORD
+        password: ${JAS_DB_PASSWORD:}
         driver-class-name: net.sf.log4jdbc.sql.jdbcapi.DriverSpy
     jpa:
         hibernate:
-            ddl-auto: update
-        show-sql: true
+            # 공유 DB 스키마를 자동으로 바꾸지 않는다 (보안 점검 L5). 스키마는 sql/ 스크립트로만 바꾼다
+            ddl-auto: none
+        show-sql: false
         properties:
             hibernate:
                 format_sql: true
@@ -33,9 +38,10 @@ mybatis:
     mapper-locations: classpath:mapper/*.xml
 
 jwt:
-    secret: a8F3kL9mQ2xR7vN5pT1zW6cY4uI0oP3s
-    expiration_time: 180000000
-#    expiration_time: 1800000
+    # 32바이트 이상 무작위 값. application-local.yml 또는 환경변수 JAS_JWT_SECRET (없으면 서버가 뜨지 않는다)
+    secret: ${JAS_JWT_SECRET:}
+    # 토큰 수명 8시간 (보안 점검 M4, 이전 50시간). 만료되면 다시 로그인한다
+    expiration_time: 28800000
 
 jas:
     chat:
@@ -45,14 +51,20 @@ jas:
         # jas-mcp AI 추천 서버 (POST /recommend)
         url: http://localhost:8000
         # jas-mcp 의 RECOMMEND_API_TOKEN 과 같은 값 (비우면 헤더 생략)
-        token:
+        token: ${JAS_MCP_TOKEN:}
         timeout-ms: 10000
+    security:
+        # 리버스 프록시(Nginx 등) 뒤에 둘 때만 그 프록시 주소를 쉼표로 (로그인 실패 제한이 X-Forwarded-For 의 사용자 IP 를 쓴다). 비우면 접속 주소
+        # 주소는 서버가 보는 모양 그대로 적는다 (IPv6 루프백은 0:0:0:0:0:0:0:1). 예) 127.0.0.1,0:0:0:0:0:0:0:1
+        trusted-proxies:
 
+# SQL 로그 (log4jdbc) : 기본은 끈다. sqltiming 은 바인딩 값을 채운 SQL, resultsettable 은 조회 결과 표 전체를 남겨
+# 비밀번호 해시 · 개인정보가 로그에 남는다. 개발 PC 에서 보려면 application-local.yml 에서 info 로 켠다 (운영에서는 켜지 않는다)
 logging:
     level:
-        jdbc.sqltiming: info
+        jdbc.sqltiming: warn
         jdbc.sqlonly: off
-        jdbc.resultsettable: info
+        jdbc.resultsettable: off
         jdbc.audit: off
         jdbc.resultset: off
         jdbc.connection: off

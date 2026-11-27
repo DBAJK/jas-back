@@ -20,6 +20,7 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 @RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final StompAuthInterceptor stompAuthInterceptor;
+    private final StompOutboundInterceptor stompOutboundInterceptor;
 
     @Value("${jas.chat.allowed-origins:http://localhost:8073}")
     private String[] allowedOrigins;
@@ -39,5 +40,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(stompAuthInterceptor);
+    }
+
+    // 내보낼 때도 받는 사람의 채널 접근을 다시 본다 (보안 점검 L6)
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(stompOutboundInterceptor);
     }
 }

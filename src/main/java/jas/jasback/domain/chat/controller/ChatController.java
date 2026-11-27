@@ -74,8 +74,11 @@ public class ChatController {
         BaseMap message = chatService.sendUserMessage(loginUserId, channel, messageText, fileNm);
         chatService.markRead(channelId, message.get("msgId"), loginUserId);
 
-        // 표준봇 응답은 비동기 (AI 추천 최대 10초). 조회 · 신청 · 검증은 선택한 프로젝트의 표준사전 기준
-        chatBotService.handle(channel, loginUserId, projectId, content, fileNm, fileContent);
+        // 표준봇 응답은 비동기 (AI 추천 최대 10초). 조회 · 신청 · 검증은 채널의 프로젝트 표준사전 기준
+        // (보안 점검 L1 : 헤더 프로젝트를 쓰면 A 프로젝트 채널에서 B 프로젝트 신청서를 만들 수 있다. 공용 채널만 헤더 값을 쓴다)
+        Object channelProject = channel.get("projectId");
+        Integer botProjectId = channelProject == null ? projectId : Integer.valueOf(channelProject.toString());
+        chatBotService.handle(channel, loginUserId, botProjectId, content, fileNm, fileContent);
         return message;
     }
 
@@ -97,6 +100,13 @@ public class ChatController {
     public BaseMap updatePin(@RequestBody Map<String, Object> body,
                              @RequestAttribute("loginUserId") String loginUserId) {
         return chatService.updatePin(body.get("msgId"), text(body.get("pinYn")), loginUserId);
+    }
+
+    /** 메시지 삭제 (시스템 관리자만) */
+    @DeleteMapping("/message")
+    public BaseMap deleteMessage(@RequestBody Map<String, Object> body,
+                                 @RequestAttribute("loginUserId") String loginUserId) {
+        return chatService.deleteMessage(body.get("msgId"), loginUserId);
     }
 
     /* ───── 표준 조회 ───── */

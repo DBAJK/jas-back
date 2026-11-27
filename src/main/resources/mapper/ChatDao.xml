@@ -211,6 +211,7 @@
         LIMIT #{size}::INTEGER
     </select>
 
+    <!-- 지운 메시지(DEL_YN = 'Y')는 찾지 않는다 : 핀 · 카드 변경 · 삭제가 지운 내용을 다시 돌려주거나 채널에 보내지 않도록 (보안 점검 N1) -->
     <select id="getMessage" resultType="BaseMap">
         /* getMessage */
         SELECT
@@ -220,6 +221,7 @@
             LEFT JOIN T_USER U ON U.USER_ID = M.SNDR_ID
         WHERE
             M.MSG_ID = #{msgId}::BIGINT
+            AND M.DEL_YN = 'N'
     </select>
 
     <select id="searchMessageList" resultType="BaseMap">
@@ -295,7 +297,46 @@
             , MDFCN_DT = NOW()
         WHERE
             MSG_ID = #{msgId}::BIGINT
+            AND DEL_YN = 'N'
     </update>
+
+    <update id="deleteMessage">
+        /* deleteMessage : 지운 메시지는 목록 · 검색 · 핀에서 빠진다 (DEL_YN) */
+        UPDATE
+            T_CHAT_MSG
+        SET
+            DEL_YN = 'Y'
+            , PIN_YN = 'N'
+            , MDFCN_DT = NOW()
+        WHERE
+            MSG_ID = #{msgId}::BIGINT
+    </update>
+
+    <select id="getMentionUserIds" resultType="string">
+        /* getMentionUserIds : @이름(공백 뺀 이름) · @아이디 와 맞는 그 프로젝트 사용자 */
+        SELECT DISTINCT
+            U.USER_ID
+        FROM
+            T_PROJECT_USER PU
+            JOIN T_USER U ON U.USER_ID = PU.USER_ID
+        WHERE
+            PU.PROJECT_ID = #{projectId}::INTEGER
+            AND (
+                REPLACE(U.USER_NM, ' ', '') IN <foreach collection="names" item="name" open="(" separator="," close=")">#{name}</foreach>
+                OR U.USER_ID IN <foreach collection="names" item="name" open="(" separator="," close=")">#{name}</foreach>
+            )
+    </select>
+
+    <select id="countSysAdmin" resultType="int">
+        /* countSysAdmin : 시스템 권한 관리자(admin) */
+        SELECT
+            COUNT(*)
+        FROM
+            T_USER
+        WHERE
+            USER_ID = #{userId}
+            AND AUTH_ID = 'admin'
+    </select>
 
     <update id="updateLastRead">
         /* updateLastRead */

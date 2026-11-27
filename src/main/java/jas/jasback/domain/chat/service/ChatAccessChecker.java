@@ -53,6 +53,11 @@ public class ChatAccessChecker {
         return chatDao.getManagerCount(new BaseMap().set("userId", userId).set("projectId", projectId)) > 0;
     }
 
+    /** 시스템 관리자인지 (시스템 권한 admin) : 채팅 메시지를 지울 수 있다 */
+    public boolean isSysAdmin(String userId) {
+        return chatDao.countSysAdmin(new BaseMap().set("userId", userId)) > 0;
+    }
+
     /** 그 프로젝트의 표준관리자 ID (알림 받는 사람) */
     public java.util.List<String> managerIds(Object projectId) {
         return chatDao.getManagerList(new BaseMap().set("projectId", projectId)).stream()

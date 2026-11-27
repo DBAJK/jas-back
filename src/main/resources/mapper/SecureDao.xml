@@ -40,6 +40,14 @@
         VALUES (#{scanSn}, #{projectId}::INTEGER, #{scanNm}, #{fileNm}, #{fileExts}, 'WAIT', #{loginUserId})
     </insert>
 
+    <!-- 진행 중(대기 · 점검 중) 점검 수. loginUserId 가 있으면 그 사용자 것만 (보안 점검 L7) -->
+    <select id="countActiveScan" resultType="int">
+        /* countActiveScan */
+        SELECT COUNT(*) FROM T_SEC_SCAN
+        WHERE STTS_CD IN ('WAIT', 'RUNNING')
+            <if test="loginUserId != null">AND CREATR_ID = #{loginUserId}</if>
+    </select>
+
     <update id="updateScanStatus">
         /* updateScanStatus */
         UPDATE T_SEC_SCAN
@@ -150,6 +158,7 @@
     </select>
 
     <select id="getFindingList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getFindingList : 결과 보기 (최대 2,000건) */
         SELECT
             F.SCAN_SN, F.FINDING_SN, F.RULE_ID, R.RULE_NM, R.CTGRY_NM, R.GUIDE, F.ACTION_SE
@@ -169,7 +178,7 @@
             <if test="actionSe != null and actionSe != ''">AND F.ACTION_SE = #{actionSe} AND F.FP_YN = 'N'</if>
             <if test="fpYn != null and fpYn != ''">AND F.FP_YN = #{fpYn}</if>
             <if test="ruleId != null and ruleId != ''">AND F.RULE_ID = #{ruleId}</if>
-            <if test="keyword != null and keyword != ''">AND (F.FILE_PATH ILIKE '%' || #{keyword} || '%' OR F.LINE_CN ILIKE '%' || #{keyword} || '%')</if>
+            <if test="keyword != null and keyword != ''">AND (F.FILE_PATH ILIKE '%' || #{keywordLike} || '%' OR F.LINE_CN ILIKE '%' || #{keywordLike} || '%')</if>
         ORDER BY
             CASE F.ACTION_SE WHEN 'FIX' THEN 1 WHEN 'REVIEW' THEN 2 ELSE 3 END, F.FILE_PATH, F.LINE_NO
         LIMIT 2000
@@ -231,6 +240,7 @@
     </delete>
 
     <select id="getFpList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getFpList : 오탐 관리 */
         SELECT
             F.RULE_ID, R.RULE_NM, R.CTGRY_NM, F.FILE_PATH, F.LINE_HASH, F.LINE_CN, F.FP_RSN
@@ -242,7 +252,7 @@
             LEFT JOIN T_USER U ON U.USER_ID = F.CREATR_ID
         WHERE
             F.PROJECT_ID = #{projectId}::INTEGER
-            <if test="keyword != null and keyword != ''">AND (F.FILE_PATH ILIKE '%' || #{keyword} || '%' OR F.LINE_CN ILIKE '%' || #{keyword} || '%')</if>
+            <if test="keyword != null and keyword != ''">AND (F.FILE_PATH ILIKE '%' || #{keywordLike} || '%' OR F.LINE_CN ILIKE '%' || #{keywordLike} || '%')</if>
         ORDER BY
             F.CRT_DT DESC
         LIMIT 1000
@@ -293,6 +303,7 @@
     </update>
 
     <select id="getFpReqList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getFpReqList : 오탐 관리 > 오탐 신청 */
         SELECT
             Q.RULE_ID, R.RULE_NM, R.CTGRY_NM, R.ACTION_SE, Q.FILE_PATH, Q.LINE_HASH, Q.LINE_NO, Q.LINE_CN
@@ -308,7 +319,7 @@
         WHERE
             Q.PROJECT_ID = #{projectId}::INTEGER
             <if test="sttsCd != null and sttsCd != ''">AND Q.STTS_CD = #{sttsCd}</if>
-            <if test="keyword != null and keyword != ''">AND (Q.FILE_PATH ILIKE '%' || #{keyword} || '%' OR Q.LINE_CN ILIKE '%' || #{keyword} || '%')</if>
+            <if test="keyword != null and keyword != ''">AND (Q.FILE_PATH ILIKE '%' || #{keywordLike} || '%' OR Q.LINE_CN ILIKE '%' || #{keywordLike} || '%')</if>
         ORDER BY
             CASE Q.STTS_CD WHEN 'WAIT' THEN 0 ELSE 1 END, Q.REQ_DT DESC
         LIMIT 1000

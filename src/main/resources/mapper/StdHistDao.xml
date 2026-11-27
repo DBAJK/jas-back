@@ -69,6 +69,7 @@
     <!-- ═══════════════ 변경 이력 조회 ═══════════════ -->
 
     <select id="getHistList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getHistList : 최신 변경부터 최대 1,000 건 */
         <include refid="histBase"/>
         SELECT
@@ -87,10 +88,10 @@
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    HT.STD_NM ILIKE '%' || #{keyword} || '%'
-                    OR HT.PREV_NM ILIKE '%' || #{keyword} || '%'
-                    OR HT.STD_ABBR ILIKE '%' || #{keyword} || '%'
-                    OR HT.STD_ID ILIKE '%' || #{keyword} || '%'
+                    HT.STD_NM ILIKE '%' || #{keywordLike} || '%'
+                    OR HT.PREV_NM ILIKE '%' || #{keywordLike} || '%'
+                    OR HT.STD_ABBR ILIKE '%' || #{keywordLike} || '%'
+                    OR HT.STD_ID ILIKE '%' || #{keywordLike} || '%'
                 )
             </if>
         ORDER BY HT.APLCN_DT DESC, HT.STD_SE, HT.STD_ID, HT.STD_ORDR DESC
@@ -174,6 +175,7 @@
     <!-- ═══════════════ 처리 이력 (신청의 승인 · 반려 결과) ═══════════════ -->
 
     <select id="getPrcsList" resultType="BaseMap">
+        <bind name="keywordLike" value="@jas.jasback.com.utilLike@escape(keyword)"/>
         /* getPrcsList : 처리를 마친 신청만, 처리일 기준 5년 이내 */
         SELECT
             R.REQ_SN, R.REQ_NO, R.REQ_CN, R.STTS_CD, R.RJCT_RSN
@@ -208,13 +210,13 @@
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    R.REQ_NO ILIKE '%' || #{keyword} || '%'
-                    OR R.REQ_CN ILIKE '%' || #{keyword} || '%'
-                    OR RU.USER_NM ILIKE '%' || #{keyword} || '%'
+                    R.REQ_NO ILIKE '%' || #{keywordLike} || '%'
+                    OR R.REQ_CN ILIKE '%' || #{keywordLike} || '%'
+                    OR RU.USER_NM ILIKE '%' || #{keywordLike} || '%'
                     OR EXISTS (
                         SELECT 1 FROM T_STD_REQ_ITEM I
                         WHERE I.REQ_SN = R.REQ_SN
-                            AND (I.KO_NM ILIKE '%' || #{keyword} || '%' OR I.ENG_ABBR_NM ILIKE '%' || #{keyword} || '%')
+                            AND (I.KO_NM ILIKE '%' || #{keywordLike} || '%' OR I.ENG_ABBR_NM ILIKE '%' || #{keywordLike} || '%')
                     )
                 )
             </if>

@@ -3,6 +3,7 @@
 <mapper namespace="jas.jasback.domain.project.dao.ProjectDao">
 
     <select id="selectProjectList">
+        <bind name="projectNmLike" value="@jas.jasback.com.utilLike@escape(projectNm)"/>
         /* selectProjectList */
         SELECT
             P.PROJECT_ID
@@ -14,7 +15,7 @@
         WHERE
             P.DEL_YN = 'N'
             <if test="projectNm != null and projectNm != ''">
-                AND P.PROJECT_NM LIKE '%' || #{projectNm} || '%'
+                AND P.PROJECT_NM LIKE '%' || #{projectNmLike} || '%'
             </if>
             <if test="statusCd != null and statusCd != ''">
                 AND P.STATUS_CD = #{statusCd}

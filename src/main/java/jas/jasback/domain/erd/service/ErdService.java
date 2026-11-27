@@ -34,6 +34,9 @@ import static jas.jasback.com.utilQuery.updateQuery;
 @Service
 @RequiredArgsConstructor
 public class ErdService {
+    // 컬럼 타입 : VARCHAR · DOUBLE PRECISION · CHAR(36) · NUMERIC(12,2) · INT[] 같은 모양. 길이 : 10 · 12,2
+    private static final java.util.regex.Pattern DATA_TYPE = java.util.regex.Pattern.compile("^[A-Za-z][A-Za-z0-9_ ]*(\\(\\d+(\\s*,\\s*\\d+)?\\))?(\\[\\])?$");
+    private static final java.util.regex.Pattern DATA_LEN = java.util.regex.Pattern.compile("^\\d+(\\s*,\\s*\\d+)?$");
     private static final int INSERT_CHUNK = 500;   // 한 번에 넣는 행 수 (바인드 파라미터 한도를 넘지 않도록)
     private static final String CONFLICT_MESSAGE = "다른 사용자가 먼저 저장했거나 ERD 가 변경되었습니다. 화면을 새로고침한 뒤 다시 시도해 주세요.";
     private static final int MEMO_MAX_LENGTH = 200;
@@ -726,8 +729,17 @@ public class ErdService {
                 if (columnNm == null) {
                     throw new IllegalArgumentException("컬럼 물리명을 입력해 주세요. (" + tableNm + ")");
                 }
-                if (text(column.get("dataType")) == null) {
+                String dataType = text(column.get("dataType"));
+                if (dataType == null) {
                     throw new IllegalArgumentException("컬럼 타입을 입력해 주세요. (" + tableNm + "." + columnNm + ")");
+                }
+                // 타입 · 길이는 DDL · 이관 SQL 에 그대로 들어가므로 정해진 모양만 받는다 (보안 점검 M5, 화면 generate.js 와 같은 규칙)
+                if (dataType.length() > 50 || !DATA_TYPE.matcher(dataType).matches()) {
+                    throw new IllegalArgumentException("컬럼 타입은 영문 · 숫자 · 공백과 (길이) 만 쓸 수 있습니다. (" + tableNm + "." + columnNm + ")");
+                }
+                String dataLen = text(column.get("dataLen"));
+                if (dataLen != null && !DATA_LEN.matcher(dataLen).matches()) {
+                    throw new IllegalArgumentException("컬럼 길이는 숫자 또는 '숫자,숫자' 로 입력해 주세요. (" + tableNm + "." + columnNm + ")");
                 }
                 if (!columnNames.add(columnNm.toLowerCase())) {
                     throw new IllegalArgumentException("컬럼 이름이 중복되었습니다. (" + tableNm + "." + columnNm + ")");

@@ -30,6 +30,8 @@ dependencies {
 	implementation 'io.jsonwebtoken:jjwt-api:0.11.5'
 	// 표준사전 엑셀 업로드 · 양식 다운로드
 	implementation 'org.apache.poi:poi-ooxml:5.2.5'
+	// 비밀번호 BCrypt 해시 (Spring Security 전체가 아니라 crypto 모듈만)
+	implementation 'org.springframework.security:spring-security-crypto'
 
 	runtimeOnly 'org.postgresql:postgresql'
 	runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.11.5'
@@ -42,4 +44,13 @@ dependencies {
 }
 tasks.named('test') {
 	useJUnitPlatform()
+}
+
+// 로컬 비밀값(application-local.yml)은 IntelliJ · bootRun 에서만 읽고 jar 에는 넣지 않는다 (보안 점검 N5)
+// 배포 서버는 환경변수 JAS_DB_PASSWORD · JAS_JWT_SECRET · JAS_MCP_TOKEN 으로 준다
+tasks.named('bootJar') {
+	exclude '**/application-local.yml'
+}
+tasks.named('jar') {
+	exclude '**/application-local.yml'
 }
