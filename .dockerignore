@@ -1,0 +1,22 @@
+.git
+.gitattributes
+.gradle
+.idea
+.claude
+build
+out
+bin
+sql
+*.log
+*.iml
+
+# 비밀값
+**/application-local.yml
+.env
+.env.*
+
+Jenkinsfile
+Dockerfile
+.dockerignore
+docker-compose*.yml
+README.md

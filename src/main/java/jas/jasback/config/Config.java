@@ -3,6 +3,7 @@ package jas.jasback.config;
 import jas.jasback.com.annotation.QueryParamResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -19,10 +20,14 @@ public class Config implements WebMvcConfigurer {
     private final SystemAdminInterceptor systemAdminInterceptor;
     private final QueryParamResolver queryParamResolver;
 
+    /** 화면(jas-front) 주소. STOMP 와 같은 설정을 쓴다 (배포 서버는 환경변수 JAS_CHAT_ALLOWED_ORIGINS) */
+    @Value("${jas.chat.allowed-origins:http://localhost:8073}")
+    private String[] allowedOrigins;
+
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
-                .allowedOrigins("http://localhost:8073")
+                .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE")
                 .allowedHeaders("*")
                 .allowCredentials(true);

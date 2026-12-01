@@ -45,7 +45,7 @@ jwt:
 
 jas:
     chat:
-        # STOMP(WebSocket) 접속 허용 Origin (쉼표로 여러 개)
+        # 화면 주소 : REST CORS · STOMP(WebSocket) 접속 허용 Origin (쉼표로 여러 개). 배포 서버는 JAS_CHAT_ALLOWED_ORIGINS
         allowed-origins: http://localhost:8073
     mcp:
         # jas-mcp AI 추천 서버 (POST /recommend)
