@@ -36,3 +36,6 @@ out/
 ### VS Code ###
 .vscode/
 
+
+### 비밀값 (application-local.yml.example 을 복사해 각자 만든다) ###
+src/main/resources/application-local.yml
