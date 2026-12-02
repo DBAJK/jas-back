@@ -859,7 +859,9 @@ public class StdRequestService {
         if ("CODE".equals(item.get("itemSe"))) {
             return codeLabel(item);
         }
-        return koNm + " / " + abbrText + (str(item.get("itemDc")).startsWith(COMMON_ADOPTED_PREFIX) ? " · 공통 표준" : " · 신규");
+        // AI 추천 이유도 '공통 표준(…' 으로 시작할 수 있어 AI 추천 여부를 먼저 본다
+        boolean common = !"Y".equals(item.get("llmYn")) && str(item.get("itemDc")).startsWith(COMMON_ADOPTED_PREFIX);
+        return koNm + " / " + abbrText + (common ? " · 공통 표준" : " · 신규");
     }
 
     private String similarSummary(List<BaseMap> items) {
