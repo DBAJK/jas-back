@@ -91,6 +91,9 @@ public interface StdDao {
 
     List<BaseMap> getRemindTargetList(BaseMap body);
 
+
+    int claimRemind(BaseMap body);
+
     /* ───── AI 추천 캐시 · 로그 ───── */
     String getRcmdCache(BaseMap body);
 

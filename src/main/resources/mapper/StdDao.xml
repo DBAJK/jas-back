@@ -793,6 +793,16 @@
         ORDER BY R.REQ_SN
     </select>
 
+    <!-- 리마인드 차례 잡기 : 아직 remindCnt 그대로일 때만 +1 (같은 DB 를 쓰는 서버가 여럿이어도 한 서버만 1건을 얻어 알림을 보낸다) -->
+    <update id="claimRemind">
+        /* claimRemind */
+        UPDATE T_STD_REQ
+        SET REMIND_CNT = REMIND_CNT + 1, MDFCN_DT = NOW()
+        WHERE REQ_SN = #{reqSn}::BIGINT
+            AND STTS_CD = 'WAIT'
+            AND REMIND_CNT = #{remindCnt}::INTEGER
+    </update>
+
 
     <!-- ═══════════════ AI 추천 캐시 · 로그 ═══════════════ -->
 

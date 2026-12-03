@@ -19,7 +19,7 @@ public interface SecureDao {
 
     int updateScanCount(BaseMap body);
 
-    int failUnfinishedScans();
+    int failUnfinishedScans(BaseMap body);
 
     List<BaseMap> getScanList(BaseMap body);
 

@@ -53,6 +53,9 @@ jas:
         # jas-mcp 의 RECOMMEND_API_TOKEN 과 같은 값 (비우면 헤더 생략)
         token: ${JAS_MCP_TOKEN:}
         timeout-ms: 10000
+    secure:
+        # 시큐어코딩 점검이 이 시간(분)이 지나도록 끝나지 않으면 멈춘 것으로 보고 10분마다 실패로 정리한다
+        stale-minutes: 60
     security:
         # 리버스 프록시(Nginx 등) 뒤에 둘 때만 그 프록시 주소를 쉼표로 (로그인 실패 제한이 X-Forwarded-For 의 사용자 IP 를 쓴다). 비우면 접속 주소
         # 주소는 서버가 보는 모양 그대로 적는다 (IPv6 루프백은 0:0:0:0:0:0:0:1). 예) 127.0.0.1,0:0:0:0:0:0:0:1

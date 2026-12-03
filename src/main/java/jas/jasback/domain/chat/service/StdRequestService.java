@@ -717,8 +717,12 @@ public class StdRequestService {
                 if (aprvChannel == null) {
                     continue;
                 }
-                String mention = mention(target.get("projectId"));
                 int remindCnt = Integer.parseInt(str(target.get("remindCnt")));
+                // 같은 시각에 다른 서버(배포 컨테이너 · 개발 PC)도 이 작업을 돌린다. 차례를 먼저 잡은 서버만 보낸다
+                if (stdDao.claimRemind(new BaseMap().set("reqSn", target.get("reqSn")).set("remindCnt", remindCnt)) == 0) {
+                    continue;
+                }
+                String mention = mention(target.get("projectId"));
                 int days = remindCnt == 0 ? 3 : 7;
                 BaseMap card = new CardBuilder(String.format("승인 대기 리마인드 (%d일 경과)", days))
                         .row("신청번호", str(target.get("reqNo")))
@@ -728,7 +732,6 @@ public class StdRequestService {
                         .build();
                 chatService.postBotCard((String) aprvChannel.get("channelId"),
                         String.format("승인 대기 %d일이 지났습니다. %s", days, mention).trim(), "REMIND", card);
-                stdDao.updateReq(new BaseMap().set("reqSn", target.get("reqSn")).set("remindCnt", remindCnt + 1));
                 notifyManagers(target, String.format("승인 대기 %d일 경과 %s", days, str(target.get("reqNo"))),
                         target.get("reqUserNm") + " · 신청 " + target.get("submitDt"), null);
             }

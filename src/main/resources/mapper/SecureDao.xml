@@ -83,12 +83,13 @@
             S.SCAN_SN = #{scanSn}::BIGINT
     </update>
 
-    <!-- 서버가 점검 도중 내려가면 진행 중이던 점검을 실패로 정리한다 -->
+    <!-- 서버가 점검 도중 내려가 멈춘 점검을 실패로 정리한다. 다른 서버에서 돌고 있는 점검은 건드리지 않도록 오래된 것만 -->
     <update id="failUnfinishedScans">
         /* failUnfinishedScans */
         UPDATE T_SEC_SCAN
-        SET STTS_CD = 'FAIL', FAIL_STEP = 'RESTART', FAIL_RSN = '서버가 다시 시작되어 점검이 중단되었습니다. 다시 점검해 주세요.', END_DT = NOW()
+        SET STTS_CD = 'FAIL', FAIL_STEP = 'RESTART', FAIL_RSN = '점검이 오래 끝나지 않아 중단된 것으로 처리했습니다(서버 재시작 등). 다시 점검해 주세요.', END_DT = NOW()
         WHERE STTS_CD IN ('WAIT', 'RUNNING')
+            AND CRT_DT <![CDATA[<]]> NOW() - MAKE_INTERVAL(mins => #{staleMinutes}::INTEGER)
     </update>
 
     <select id="getScanList" resultType="BaseMap">

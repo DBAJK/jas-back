@@ -4,9 +4,9 @@ import jas.jasback.com.BaseMap;
 import jas.jasback.domain.secure.dao.SecureDao;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.io.*;
@@ -50,12 +50,20 @@ public class SecureScanWorker {
 
     private final SecureDao secureDao;
 
-    /** 서버가 점검 도중 내려갔다 다시 뜨면, 끝나지 않은 점검은 실패로 정리한다 */
-    @EventListener(ApplicationReadyEvent.class)
+    /** 이 시간(분)이 지나도록 끝나지 않은 점검은 멈춘 것으로 본다 (점검은 보통 몇 분 안에 끝난다) */
+    @Value("${jas.secure.stale-minutes:60}")
+    private int staleMinutes;
+
+    /**
+     * 멈춘 점검 정리 : 서버가 점검 도중 내려가면 그 점검은 '대기 · 점검 중'으로 남아 그 사용자의 다음 점검을 막는다.
+     * 같은 DB 를 쓰는 서버(배포 컨테이너 · 개발 PC · Jenkins 테스트)가 여럿이라, 서버가 뜰 때 진행 중인 점검을 모두 실패로 바꾸면
+     * 다른 서버에서 돌고 있는 점검까지 끊긴다. 그래서 오래된(staleMinutes 초과) 점검만 주기적으로 정리한다.
+     */
+    @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT10M")
     public void failUnfinished() {
         try {
-            int cnt = secureDao.failUnfinishedScans();
-            if (cnt > 0) log.info("[secure] 중단된 점검 {}건을 실패로 정리했습니다.", cnt);
+            int cnt = secureDao.failUnfinishedScans(new BaseMap().set("staleMinutes", staleMinutes));
+            if (cnt > 0) log.info("[secure] {}분 넘게 끝나지 않은 점검 {}건을 실패로 정리했습니다.", staleMinutes, cnt);
         } catch (Exception e) {
             // 03_secure.sql 을 아직 적용하지 않은 DB 에서도 서버는 떠야 한다
             log.warn("[secure] 중단된 점검 정리 실패 : {}", e.getMessage());
